@@ -25,6 +25,7 @@ jobs:
       - run: .venv/bin/python examples/check_handoff.py
       - run: .venv/bin/python -m examples.two_agents
       - run: .venv/bin/python -m examples.automatic
+      - run: .venv/bin/python -m examples.native
       - run: .venv/bin/python -m examples.evaluate
 
   integration:

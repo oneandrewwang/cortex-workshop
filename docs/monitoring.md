@@ -104,7 +104,9 @@ too when the database is locked.
 `last_retry` time drives the `retries` warning. A database without
 `feed_state` shows the counters but never a retry warning.
 
-Callbacks without message IDs (Claude, Gemini, Antigravity) need care:
+The [standalone Antigravity opt-in](native.md#standalone-antigravity-and-neon) adds `pending_replies` and `missed_replies` in health and the monitor details once a turn starts. The first counts open pins. The second counts unsupported replies, special completions and abandoned pins. Alert on increases. Missing callbacks, excluded workspaces, privacy filters and cancellations can also leave gaps. Neither count proves complete coverage.
+
+Callbacks without message IDs (older Claude builds, Gemini and the default Antigravity recipe) need care.
 
 - A callback is a replay only if it matches the latest callback in its thread,
   with the same role and text, within 120 seconds. The window uses the event time when the

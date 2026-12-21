@@ -60,7 +60,7 @@ def gate(path, project, source):
         os.close(fd)
 
 
-def run(path, project, source, adapter, stream, *, rearm=False):
+def run(path, project, source, adapter, stream, *, rearm=False, scope=None):
     path = private_path(path)
     # A programmatic writer uses the generic adapter without a host recipe.
     # Accept exactly the formats the collector can parse.
@@ -68,8 +68,13 @@ def run(path, project, source, adapter, stream, *, rearm=False):
         raise ValueError("expected a host adapter")
     with gate(path, project, source) as fd:
         if rearm:
-            with Store(path, readonly=True) as store:
+            dropping = adapter == "antigravity" and os.fstat(fd).st_size
+            with Store(path, readonly=not dropping) as store:
                 feed(store.db, project, source, adapter)
+                if dropping:
+                    from .antigravity import abandon
+
+                    abandon(store.db, project, source)
         else:
             if os.fstat(fd).st_size:
                 return False
@@ -80,7 +85,7 @@ def run(path, project, source, adapter, stream, *, rearm=False):
             try:
                 with Store(path) as store:
                     store.db.execute("PRAGMA busy_timeout=750")
-                    collector.hook(store, project, source, adapter, stream)
+                    collector.hook(store, project, source, adapter, stream, scope=scope)
             except Exception:
                 return False
         os.ftruncate(fd, 0)
@@ -93,8 +98,12 @@ def main(args):
     if rearm:
         args = args[1:]
     try:
-        path, project, source, adapter = args
-        completed = run(Path(path), project, source, adapter, sys.stdin.buffer, rearm=rearm)
+        path, project, source, adapter, *scope = args
+        if scope and (adapter != "antigravity" or rearm or len(scope) != 2):
+            return 1
+        completed = run(
+            Path(path), project, source, adapter, sys.stdin.buffer, rearm=rearm, scope=scope
+        )
         # Custom integrations must know if their host transaction failed.
         # Interactive hooks must still let the user's session continue.
         if adapter == "generic" and not completed:

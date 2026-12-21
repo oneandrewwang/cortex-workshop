@@ -182,6 +182,10 @@ def _source_report(
                 "retries": int(feed["retries"] or 0),
             }
         )
+        if feed["adapter"] == "antigravity":
+            from .antigravity import counters
+
+            details.update(counters(conn, project, source))
         if current == 0:
             _add_issue(issues, "empty_source")
         # Export-directory watchers have a poll heartbeat. Callback feeds do
@@ -390,7 +394,15 @@ def _prometheus(result: dict[str, Any], project: str) -> str:
         vectors = row["details"].get("vectors", {})
         if vectors.get("indexed") is not None:
             lines.append(f"cortex_source_vectors_indexed{{{labels}}} {vectors['indexed']}")
-        for field in ("accepted", "skipped", "retries", "pending", "held_threads"):
+        for field in (
+            "accepted",
+            "skipped",
+            "retries",
+            "pending",
+            "held_threads",
+            "pending_replies",
+            "missed_replies",
+        ):
             if field in row["details"]:
                 lines.append(f"cortex_source_{field}{{{labels}}} {row['details'][field]}")
         failure = row["details"].get("failure")

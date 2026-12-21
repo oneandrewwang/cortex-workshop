@@ -14,7 +14,7 @@ The planner rejected the camera because dark clouds alone don't establish rain. 
 
 [Automatic capture](docs/automatic.md) · [Run the lab](docs/lab.md) · [Build it from scratch](docs/build.md) · [Connect agents](docs/agents.md) · [Local or Droplet](docs/hosting.md) · [Try semantic search](docs/hybrid.md)
 
-**[What the workshop reproduces](docs/review.md)** · [Capture both sides in T3](docs/t3.md) · [Integration checks](docs/review.md#integration-checks) · [Give each client its own permissions](docs/readers.md#issue-limited-web-keys) · [Recover a paused hook](docs/hooks.md#recover-a-paused-hook)
+**[What the workshop reproduces](docs/review.md)** · [Capture both sides in T3](docs/t3.md) · [Capture outside T3](docs/native.md) · [Integration checks](docs/review.md#integration-checks) · [Give each client its own permissions](docs/readers.md#issue-limited-web-keys) · [Recover a paused hook](docs/hooks.md#recover-a-paused-hook)
 
 ## Your first handoff
 
@@ -62,15 +62,16 @@ Once you trust the local lab, try the entire capture path with simulated callbac
 ```sh
 uv sync --locked --all-extras --python 3.12
 .venv/bin/python -m examples.automatic
+.venv/bin/python -m examples.native
 ```
 
-Two fictional providers deliver prompts and replies. A private exchange stays out of the index. Replayed callbacks are deduplicated. A third client verifies both agents’ evidence over MCP.
+Two fictional providers deliver prompts and replies. A private exchange stays out of the index. Replayed callbacks are deduplicated. A third client verifies both agents’ evidence over MCP. The second lab checks five generated hook recipes, including duplicate replies.
 
 | Connect | How |
 | --- | --- |
 | T3 Code, including Neon and Opus | [Capture both sides automatically](docs/t3.md) in ordinary chats with a project completion hook |
-| Codex, Claude Code, Gemini CLI, Cursor | [Generate private hook settings](docs/hooks.md) for visible prompts and replies |
-| Antigravity | [App prompt hook or SDK callbacks](docs/automatic.md#antigravity-sdk), optional [response wrapper](docs/delta.md) |
+| Codex, Claude Code, Gemini CLI, Cursor | [Capture prompts and replies in ordinary chats](docs/native.md) with the client’s own hooks |
+| Standalone Antigravity, including Neon | [Opt in to automatic replies](docs/native.md#standalone-antigravity-and-neon) with a scoped transcript hook. Experimental, tested with synthetic files. Default collects prompts only. |
 | OpenClaw | [Allowlist one direct conversation](docs/openclaw.md) |
 | Custom agents | [Send one visible message on stdin](docs/automatic.md#5-connect-a-custom-agent) |
 | ChatGPT, Muse, JSONL | [Watch a private inbox](docs/exports.md) for supplied exports |

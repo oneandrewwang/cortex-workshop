@@ -1,6 +1,6 @@
 # Antigravity response delta
 
-Inside T3 Code you can [capture both sides of Neon conversations](t3.md) directly. This file-based option is for other hosts.
+Inside T3 Code you can [capture both sides of Neon conversations](t3.md) directly. For standalone clients, try the [experimental native project hooks](native.md#standalone-antigravity-and-neon) first. The manual method below is for a host that already supplies a normalized file.
 
 The Antigravity `PreInvocation` hook delivers the user's prompt, but the
 [public hook schema](hooks.md) has no final assistant text. `cortex.delta` is an
@@ -103,10 +103,9 @@ delta stop
 If your host lets you register a trusted Stop callback that you control, point it
 at a fixed copy of this wrapper's `stop` line for that one conversation. Do not
 forward any path, conversation ID, or other field from the callback payload, and
-discard its stdin. Antigravity's public hook documentation does not promise
-such a callback for final responses or a transcript file. Check your host's
-current documentation, and keep using the manual wrapper if it does not
-document one.
+discard its stdin. Antigravity documents a Stop event and transcript location. The internal
+records have no guaranteed schema. This manual command accepts only the
+normalized six-field contract above. Keep these routes on separate sources.
 
 Failures print a short reason without the path. Log only the exit status in
 the host.

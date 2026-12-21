@@ -270,13 +270,29 @@ def _accept(store, policy, item, received):
     at = timestamp(item["at"] if item["at"] is not None else received)
     mode = _mode(db, scope)
     native = item["key"]
+    continuation = (
+        policy["adapter"] == "claude" and item.get("continued") and item["role"] == "assistant"
+    )
+    if continuation and native is None:
+        return "skipped"  # No way to establish whether the first reply was private.
     if native is None:
         return _callback(store, policy, scope, item, at, mode, received)
     key = digest([scope[2], item["role"], ["native", native]])
     fingerprint = digest([item["text"], item["at"]])
     prior = db.execute(
-        "SELECT fingerprint FROM deliveries WHERE event_id=?", (digest([*scope, key]),)
+        "SELECT fingerprint,disposition FROM deliveries WHERE event_id=?", (digest([*scope, key]),)
     ).fetchone()
+    if continuation:
+        # A blocking Stop hook can elicit another visible answer under the
+        # same prompt ID. A suppressed first answer keeps the whole turn private.
+        if not prior or prior["disposition"] != "accepted":
+            return "skipped"
+        if prior["fingerprint"] == fingerprint:
+            return "retries"
+        key = digest([scope[2], "assistant", ["continuation", native, fingerprint]])
+        prior = db.execute(
+            "SELECT fingerprint FROM deliveries WHERE event_id=?", (digest([*scope, key]),)
+        ).fetchone()
     if prior:
         if prior["fingerprint"] != fingerprint:
             raise ValueError("changed event with the same identity")
@@ -462,7 +478,11 @@ def health(store, project, sources):
             ).fetchone()
             if state and state["failing"]:
                 row["sync_failed"] = state["reason"]
-        if row["adapter"] == "antigravity" and row["held_threads"]:
-            row["prompt_only"] = "Holds require /cortex resume in the same thread"
+        if row["adapter"] == "antigravity":
+            from .antigravity import counters
+
+            row.update(counters(store.db, project, source))
+            if row["held_threads"] and "pending_replies" not in row:
+                row["prompt_only"] = "Holds require /cortex resume in the same thread"
         rows.append(row)
     return {"project": project, "feeds": rows, "coverage": "observed deliveries only"}

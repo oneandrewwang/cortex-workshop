@@ -36,13 +36,14 @@ def _utc(payload: dict[str, Any]) -> str | None:
     return parsed.astimezone(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
 
 
-def _visible_event(payload: dict[str, Any]) -> bool:
+def _visible_event(payload: dict[str, Any], adapter: str) -> bool:
     """Reject subagent, hidden, and analysis payloads before parsing text."""
 
-    if any(
-        payload.get(name)
-        for name in ("agent_id", "agent_type", "subagent_id", "subagent_type", "subagent")
-    ):
+    # Claude Code sets agent_type on named top-level sessions too. A child
+    # carries its own agent_id. Keep the stricter rule for other hosts.
+    if payload.get("agent_type") and adapter != "claude":
+        return False
+    if any(payload.get(name) for name in ("agent_id", "subagent_id", "subagent_type", "subagent")):
         return False
     return not any(
         payload.get(name)
@@ -95,6 +96,11 @@ def _prompt(text: str) -> str:
         text = text.strip()
 
     text = _without_metadata(text)
+    if text.startswith("<USER_REQUEST>"):
+        body, end, extra = text.removeprefix("<USER_REQUEST>").partition("</USER_REQUEST>")
+        if not end or extra.strip() or "<USER_REQUEST>" in body:
+            return hold
+        text = _without_metadata(body.strip())
     if text.startswith("<user_request>"):
         body, end, extra = text.removeprefix("<user_request>").partition("</user_request>")
         if end:
@@ -157,12 +163,13 @@ def _codex(payload: dict[str, Any]) -> dict[str, Any] | None:
 def _claude(payload: dict[str, Any]) -> dict[str, Any] | None:
     event = _string(payload, "hook_event_name")
     thread = _string(payload, "session_id")
-    # The documented prompt and Stop payloads do not expose a per-message ID.
+    # Newer builds expose a shared prompt_id. The writer scopes keys by role.
+    key = _string(payload, "prompt_id")
     if event == "UserPromptSubmit":
-        return _result(thread, "user", _string(payload, "prompt"), None, _utc(payload))
+        return _result(thread, "user", _string(payload, "prompt"), key, _utc(payload))
     if event == "Stop":
         return _result(
-            thread, "assistant", _string(payload, "last_assistant_message"), None, _utc(payload)
+            thread, "assistant", _string(payload, "last_assistant_message"), key, _utc(payload)
         )
     return None
 
@@ -213,7 +220,7 @@ def parse(adapter: str, payload: dict[str, Any]) -> dict[str, Any] | None:
 
     if adapter not in ADAPTERS or not isinstance(payload, dict):
         return None
-    if not _visible_event(payload):
+    if not _visible_event(payload, adapter):
         return None
     parser = {
         "generic": _generic,

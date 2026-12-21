@@ -16,7 +16,7 @@ from .store import Store
 MAX_HOOK = 26 * 1024 * 1024
 
 
-def hook(store, project, source, adapter, stream):
+def hook(store, project, source, adapter, stream, *, scope=None):
     from .adapters import parse
 
     step, event = "unreadable", None
@@ -30,7 +30,27 @@ def hook(store, project, source, adapter, stream):
         if not isinstance(payload, dict):
             raise ValueError("invalid hook")
         step = "unsupported"
+        if scope:
+            from .antigravity import receive
+
+            if adapter != "antigravity":
+                raise ValueError("unexpected transcript scope")
+            # Keep a parsed prompt for contain() even when the scoped
+            # receiver fails before its transaction (e.g. a changed file).
+            if payload.get("hookEventName") == "PreInvocation":
+                event = parse(adapter, payload)
+            step = "rejected"
+            receive(store, project, source, payload, *scope)
+            succeeded(store, project, source)
+            return {}
         event = parse(adapter, payload)
+        if (
+            adapter == "claude"
+            and event
+            and event["role"] == "assistant"
+            and payload.get("stop_hook_active") is True
+        ):
+            event["continued"] = True
         if event is None and adapter == "generic":
             raise ValueError("invalid generic event")
         step = "rejected"
@@ -133,9 +153,10 @@ def add_commands(commands, reader):
 
     from .recipes import EVENTS
 
-    one("recipe", "print local hook configuration without installing it").add_argument(
-        "--adapter", choices=tuple(EVENTS), required=True
-    )
+    config = one("recipe", "print local hook configuration without installing it")
+    config.add_argument("--brain-root", type=Path, help="opt in one Antigravity brain directory")
+    config.add_argument("--workspace", type=Path, help="one approved Antigravity workspace")
+    config.add_argument("--adapter", choices=tuple(EVENTS), required=True)
     register = one("enroll", "opt in one source to future hook events")
     register.add_argument("--adapter", choices=(*ADAPTERS, "receiver"), required=True)
     receive_hook = one("hook", "accept one callback on stdin")
@@ -176,7 +197,7 @@ def run(args):
             from .recipes import recipe
 
             feed(store.db, project, source, args.adapter)
-            return recipe(path, project, source, args.adapter)
+            return recipe(path, project, source, args.adapter, args.brain_root, args.workspace)
         if command == "health":
             return health(store, project, source)
         if command == "enroll":
