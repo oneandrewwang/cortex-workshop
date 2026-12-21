@@ -22,7 +22,7 @@ QDRANT = {
     "aarch64-apple-darwin": "5deb80dfa44afea90fa27bb3fcd269e60b1e88347e769f2547a0269aadb37003",
     "x86_64-apple-darwin": "5f3ae5d62d476788f0c529b6f9276d5517e9c70b4707ef6374c1cceea4369597",
     "aarch64-unknown-linux-musl": "d608764d7d8e331633cba9f953ac15270e1330b55a2ff61cd1a6748222f97355",
-    "x86_64-unknown-linux-gnu": "bf0b7d2ce2e0608ceecc135e6803133849385ad317226c2749fdb2c126b63cf6",
+    "x86_64-unknown-linux-musl": "52ea6723c10f8bd7be63950f4210bd52e93a8f45e8e81347f5ec94aa918fe14f",
 }
 MODELS = {
     "e5": (
@@ -48,7 +48,8 @@ def native_target():
     if os_name == "Darwin":
         target = cpu + "-apple-darwin"
     elif os_name == "Linux":
-        target = cpu + "-unknown-linux-" + ("musl" if cpu == "aarch64" else "gnu")
+        # The x86-64 GNU release needs a newer glibc than Ubuntu 24.04 provides.
+        target = cpu + "-unknown-linux-musl"
     else:
         target = ""
     if target not in QDRANT:

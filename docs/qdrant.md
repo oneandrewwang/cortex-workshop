@@ -30,7 +30,11 @@ Run from the checkout after the [full lab setup](full-stack.md) has set
 `DATA`, `PY` and `MODEL`. This option needs `curl` and no Docker daemon.
 The [fetch example](../examples/fetch.py) selects a [Qdrant v1.20.1
 release asset](https://github.com/qdrant/qdrant/releases/tag/v1.20.1) for
-Apple Silicon, Intel Mac, Linux x86-64 (glibc) or Linux ARM64 (musl).
+Apple Silicon, Intel Mac, Linux x86-64 or Linux ARM64. Both Linux targets
+use the musl build. The GNU x86-64 archive requires GLIBC_2.43 and failed
+to start on Ubuntu 24.04 in the integration lab. If you see this error,
+fetch the musl build into a new folder and update `BINARY`. Keep your
+existing SQLite files and vector storage separate from that folder.
 It checks the published SHA-256 digest before extracting the single executable
 into a new folder. It installs nothing globally and never runs the binary.
 

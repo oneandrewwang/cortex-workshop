@@ -57,6 +57,12 @@ class DownloadTests(unittest.TestCase):
         self.assertEqual(binary.read_bytes(), b"test")
         self.assertEqual(binary.stat().st_mode & 0o777, 0o700)
 
+    def test_linux_targets_do_not_require_a_host_glibc_upgrade(self):
+        with patch("platform.system", return_value="Linux"):
+            for machine, target in [("arm64", "aarch64"), ("x86_64", "x86_64")]:
+                with patch("platform.machine", return_value=machine):
+                    self.assertEqual(fetch.native_target(), target + "-unknown-linux-musl")
+
     def test_unsupported_platform_does_not_download(self):
         with patch("platform.machine", return_value="unknown"), patch("subprocess.run") as curl:
             with self.assertRaisesRegex(ValueError, "platform"):
