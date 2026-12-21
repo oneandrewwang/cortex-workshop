@@ -47,9 +47,17 @@ The modes are deliberately explicit.
 * `deep` uses the optional verified local model when `model_dir` is supplied,
   with an exact scan up to 500 messages or an explicitly configured Qdrant index.
   Check `ranking` for keyword fallback when an index or encoder is unavailable.
-* `personal` keeps role labels and adds an attribution caveat. A role is not
-  proof of who authored a message.
-* `auto` selects deep only when an optional model or adapter is supplied.
+* `personal` withholds results. A small English pattern check also withholds
+  common identity and first-person questions in other modes. It cannot detect
+  every such question. Role labels alone never establish authorship.
+* `auto` tries keywords first. If a top-three excerpt contains every term, it
+  keeps the lexical result. Otherwise it can use the configured local model.
+
+A local scan is capped at 500 rows and 4 MiB. With Qdrant, a filtered deep
+query sends at most 4,096 matching event IDs to narrow the vector query, then
+checks the returned revisions in SQLite. Broader filtered requests use keyword
+search and say to narrow the scope. Unfiltered searches retain project and
+source boundaries.
 
 Use `--thread`, `--role`, `--after` and `--before` on the CLI to narrow a search. The API accepts `thread`, `role`, `start_at`, `end_at`, `date_from`,
 `date_to`, `after`, and `before`. All dates are UTC strings ending in `Z`.
@@ -69,14 +77,24 @@ The input hash refers to the reviewed file. `line` counts visible records from o
 
 ## Read exact evidence
 
-Copy both hashes from a hit and read the full record back.
+Copy both hashes from a hit. Long records return 8,192 Unicode characters per page. Pass `--offset` with the returned `next_offset` to continue. Use `--limit` for a different page size up to 32,000.
 
 ```sh
 python -m cortex.history --archive "$ARCHIVE" evidence EVENT_ID REVISION \
   --project sky --source planner
 ```
 
-An older revision remains attributable and reports `current: false` while its
+An import that changes an existing record fails until you inspect it and
+supply the expected current hash. Put only the one updated record in your
+reviewed file and keep its project, source, thread and key unchanged.
+
+```sh
+python -m cortex.history --archive "$ARCHIVE" import "$CORRECTION" \
+  --format records --project sky --source planner --location revised-note \
+  --replace-revision "$EXPECTED_REVISION"
+```
+
+The write retires the old search entry. An older revision remains attributable and reports `current: false` while its
 event has a newer head. A withdrawn event is hidden from exact reads and
 search. A project or source outside the requested scope is unavailable.
 

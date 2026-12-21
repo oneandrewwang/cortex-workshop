@@ -140,9 +140,10 @@ def _chunks(text: str) -> list[tuple[str, int, int]]:
 
 
 def _database_identity(store) -> str:
-    row = store.db.execute("PRAGMA database_list").fetchone()
-    path = row[2] if row and row[2] else ":memory:"
-    return hashlib.sha256(str(path).encode()).hexdigest()[:24]
+    # An independent new store at a reused path must get a fresh collection.
+    if not store.db.execute("SELECT 1 FROM sqlite_master WHERE name='vector_store_id'").fetchone():
+        raise QdrantUnavailable("run project once to create an index identity")
+    return store.db.execute("SELECT identity FROM vector_store_id WHERE id=1").fetchone()[0]
 
 
 def _collection(store, model_key: str) -> str:
@@ -154,6 +155,14 @@ def _collection(store, model_key: str) -> str:
 
 def _receipt_schema(db: sqlite3.Connection) -> None:
     db.executescript("""
+    CREATE TABLE IF NOT EXISTS vector_store_id (
+        id INTEGER PRIMARY KEY CHECK(id=1), identity TEXT NOT NULL
+    );
+    INSERT OR IGNORE INTO vector_store_id VALUES(1,lower(hex(randomblob(16))));
+    CREATE TABLE IF NOT EXISTS vector_attempts (
+        event_id TEXT NOT NULL, revision TEXT NOT NULL, model_key TEXT NOT NULL,
+        PRIMARY KEY(event_id,revision,model_key)
+    );
     CREATE TABLE IF NOT EXISTS qdrant_receipts (
         event_id TEXT NOT NULL,
         revision TEXT NOT NULL,
@@ -216,7 +225,7 @@ def coverage(store, project: str, sources: list[str]) -> dict:
         (project, *sources, key),
     ).fetchone()[0]
     remote, count = "unknown", None
-    if current:
+    if current or with_receipts:
         try:
             result = _request_retry(
                 store,
@@ -227,7 +236,9 @@ def coverage(store, project: str, sources: list[str]) -> dict:
             count = result["result"]["count"]
             if type(count) is not int:
                 raise ValueError("invalid count")
-            remote = "loss-detected" if count < expected else "ok"
+            remote = (
+                "loss-detected" if count < expected else "surplus" if count > expected else "ok"
+            )
         except (QdrantUnavailable, KeyError, TypeError, ValueError):
             remote = "unavailable"
     return dict(
@@ -268,7 +279,7 @@ def _prune_stale(store, collection, key, project, sources, batch):
     # Only prune stale points for the explicitly maintained sources.
     marks = ",".join("?" for _ in sources)
     stale = store.db.execute(
-        f"""SELECT q.event_id,q.revision FROM qdrant_receipts q
+        f"""SELECT q.event_id,q.revision FROM (SELECT event_id,revision,model_key FROM qdrant_receipts UNION SELECT * FROM vector_attempts) q
         JOIN revisions r ON r.event_id=q.event_id AND r.revision=q.revision
         JOIN heads h ON h.event_id=r.event_id
         WHERE q.model_key=? AND r.project=? AND r.source IN ({marks})
@@ -291,6 +302,10 @@ def _prune_stale(store, collection, key, project, sources, batch):
             },
         )
         with store.db:
+            store.db.execute(
+                "DELETE FROM vector_attempts WHERE event_id=? AND revision=? AND model_key=?",
+                (event, revision, key),
+            )
             store.db.execute(
                 "DELETE FROM qdrant_receipts WHERE event_id=? AND revision=? AND model_key=?",
                 (event, revision, key),
@@ -316,15 +331,8 @@ def build(
     key = hybrid.model_key(model_dir)
     store.qdrant_model_key = key
     model = hybrid.encoder(model_dir)
-    collection = _collection(store, key)
     _receipt_schema(store.db)
-    rows = store.db.execute(
-        f"""SELECT r.event_id, r.revision, r.source, r.text FROM revisions r JOIN heads h ON h.active=r.id
-        LEFT JOIN qdrant_receipts q ON q.event_id=r.event_id AND q.revision=r.revision AND q.model_key=?
-        WHERE h.withdrawn=0 AND r.project=? AND r.source IN ({",".join("?" for _ in sources)}) AND q.event_id IS NULL
-        ORDER BY r.id LIMIT ?""",
-        (key, project, *sources, batch),
-    ).fetchall()
+    collection = _collection(store, key)
     dimension = len(_unit_vector(model.encode(["projection check"])[0]))
     if _ensure_collection(store, collection, dimension):
         _invalidate(store, key, project, sources)
@@ -332,56 +340,80 @@ def build(
         _prune_stale(store, collection, key, project, sources, batch)
         if coverage(store, project, sources)["remote"] == "loss-detected":
             _invalidate(store, key, project, sources)
-    # Bound memory and the HTTP request size even with long, multibyte messages.
+    # The head/receipt difference is a durable per-model work queue. Select
+    # after reconciliation to repair a lost collection in this very pass.
+    todo = store.db.execute(
+        f"""SELECT r.id FROM revisions r JOIN heads h ON h.active=r.id
+        LEFT JOIN qdrant_receipts q ON q.event_id=r.event_id AND q.revision=r.revision AND q.model_key=?
+        WHERE h.withdrawn=0 AND r.project=? AND r.source IN ({",".join("?" for _ in sources)}) AND q.event_id IS NULL
+        ORDER BY r.id LIMIT ?""",
+        (key, project, *sources, batch),
+    ).fetchall()
     indexed_now = 0
-    for start_row in range(0, len(rows), 16):
-        group = rows[start_row : start_row + 16]
-        chunks = [
-            (row, index, part) for row in group for index, part in enumerate(_chunks(row["text"]))
-        ]
-        vectors = model.encode([part[0] for _, _, part in chunks])
-        points = []
-        for (row, index, (_, start, end)), raw_vector in zip(chunks, vectors, strict=True):
-            event, revision = row["event_id"], row["revision"]
-            points.append(
-                {
-                    "id": _point_id(event, revision, index),
-                    "vector": _unit_vector(raw_vector).tolist(),
-                    "payload": {
-                        "event_id": event,
-                        "revision": revision,
-                        "model_key": key,
-                        "project": project,
-                        "source": row["source"],
-                        "chunk": index,
-                        "start": start,
-                        "end": end,
-                    },
-                }
+    for (row_id,) in todo:
+        row = store.db.execute(
+            """SELECT r.event_id,r.revision,r.source,r.text FROM revisions r
+            JOIN heads h ON h.active=r.id WHERE r.id=? AND h.withdrawn=0""",
+            (row_id,),
+        ).fetchone()
+        if not row:
+            continue
+        event, revision = row["event_id"], row["revision"]
+        with store.db:
+            store.db.execute(
+                "INSERT OR IGNORE INTO vector_attempts VALUES(?,?,?)", (event, revision, key)
             )
-        ack = _request_retry(
-            store, "PUT", f"/collections/{collection}/points?wait=true", {"points": points}
-        )
-        if not isinstance(ack.get("result"), dict) or ack["result"].get("status") != "completed":
-            raise QdrantUnavailable("incomplete upsert")
+        chunks = _chunks(row["text"])
+        for first in range(0, len(chunks), 64):
+            parts = chunks[first : first + 64]
+            vectors = model.encode([text for text, _, _ in parts])
+            points = []
+            for index, ((_, start, end), vector) in enumerate(
+                zip(parts, vectors, strict=True), first
+            ):
+                points.append(
+                    {
+                        "id": _point_id(event, revision, index),
+                        "vector": _unit_vector(vector).tolist(),
+                        "payload": dict(
+                            event_id=event,
+                            revision=revision,
+                            model_key=key,
+                            project=project,
+                            source=row["source"],
+                            chunk=index,
+                            start=start,
+                            end=end,
+                        ),
+                    }
+                )
+            ack = _request_retry(
+                store, "PUT", f"/collections/{collection}/points?wait=true", {"points": points}
+            )
+            if (
+                not isinstance(ack.get("result"), dict)
+                or ack["result"].get("status") != "completed"
+            ):
+                raise QdrantUnavailable("incomplete upsert")
+        # Only a complete revision gets a receipt. Failed uploads can be
+        # retried idempotently or pruned if withdrawn before retry.
         with store.db:
             store.db.execute("BEGIN IMMEDIATE")
-            for row in group:
-                # Record the exact revision sent, even if it changed in flight.
-                # This lets the next maintenance pass prune superseded points.
-                store.db.execute(
-                    "INSERT OR REPLACE INTO qdrant_receipts VALUES (?,?,?,?)",
-                    (row["event_id"], row["revision"], key, len(_chunks(row["text"]))),
+            store.db.execute(
+                "INSERT OR REPLACE INTO qdrant_receipts VALUES (?,?,?,?)",
+                (event, revision, key, len(chunks)),
+            )
+            store.db.execute(
+                "DELETE FROM vector_attempts WHERE event_id=? AND revision=? AND model_key=?",
+                (event, revision, key),
+            )
+            indexed_now += int(
+                bool(
+                    store.db.execute(
+                        "SELECT 1 FROM heads WHERE active=? AND withdrawn=0", (row_id,)
+                    ).fetchone()
                 )
-                indexed_now += int(
-                    bool(
-                        store.db.execute(
-                            """SELECT 1 FROM revisions r JOIN heads h ON h.active=r.id
-                    WHERE h.withdrawn=0 AND r.event_id=? AND r.revision=?""",
-                            (row["event_id"], row["revision"]),
-                        ).fetchone()
-                    )
-                )
+            )
     current, indexed = _counts(store, project, sources, key)
     return dict(
         indexed=indexed_now, current=current, remaining=current - indexed, missing=current - indexed
@@ -389,29 +421,37 @@ def build(
 
 
 def rank(
-    store, model_dir: Path, project: str, sources: list[str], query: str, limit: int = 50
+    store,
+    model_dir: Path,
+    project: str,
+    sources: list[str],
+    query: str,
+    limit: int = 50,
+    *,
+    state=None,
+    eligible=None,
 ) -> list[dict] | None:
     if type(limit) is not int or not 1 <= limit <= 50:
         raise ValueError("limit must be from 1 to 50")
     project, *sources = scope(project, sources)
     model_key = hybrid.model_key(Path(model_dir).expanduser())
     store.qdrant_model_key = model_key
-    if (
-        store.db.execute(
-            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='qdrant_receipts'"
-        ).fetchone()
-        is None
-    ):
-        return None
-    current, indexed = _counts(store, project, sources, model_key)
-    if indexed != current:
-        return None
-    if current == 0:
+    info = coverage(store, project, sources)
+    if state is not None:
+        state.update(
+            lagging=bool(info["remaining"]),
+            pending_backlog=info["remaining"],
+            remote=info["remote"],
+        )
+    if info["current"] == 0 or eligible == []:
         return []
+    if not info["indexed"] or info["remote"] not in {"ok", "surplus"}:
+        return None
     collection = _collection(store, model_key)
+    conditions = _filter(project, sources, model_key)
+    if eligible is not None:
+        conditions["must"].append({"key": "event_id", "match": {"any": eligible}})
     try:
-        if coverage(store, project, sources)["remote"] != "ok":
-            return None
         vector = _unit_vector(hybrid.encode_query(Path(model_dir).expanduser(), query)).tolist()
         response = _request_retry(
             store,
@@ -420,9 +460,10 @@ def rank(
             {
                 "query": vector,
                 "limit": 512,
+                "score_threshold": hybrid.minimum_score(model_key),
                 "with_payload": True,
                 "with_vector": False,
-                "filter": _filter(project, sources, model_key),
+                "filter": conditions,
             },
         )
     except (QdrantUnavailable, OSError, ValueError, RuntimeError):
@@ -451,6 +492,7 @@ def rank(
             payload.get("project") != project
             or payload.get("source") not in sources
             or payload.get("model_key") != model_key
+            or (eligible is not None and event_id not in eligible)
             or expected_id is None
             or point_id != expected_id
             or not isinstance(start, int)
@@ -463,21 +505,38 @@ def rank(
         chosen.append((event_id, revision, start, end, chunk, payload["source"]))
     if not chosen:
         return []
-    pair_marks = ",".join("(?,?)" for _ in chosen)
-    rows = store.db.execute(
-        f"""SELECT r.event_id, r.revision, r.project, r.source, r.thread, r.key, r.role, r.at, r.text
-        FROM revisions r JOIN heads h ON h.active=r.id WHERE h.withdrawn=0 AND r.project=?
-        AND r.source IN ({",".join("?" for _ in sources)}) AND (r.event_id, r.revision) IN ({pair_marks})""",
-        (project, *sources, *[value for pair in chosen for value in pair[:2]]),
-    ).fetchall()
-    by_id = {(row["event_id"], row["revision"]): dict(row) for row in rows}
     output = []
     for event_id, revision, start, end, chunk, source in chosen:
-        row = by_id.get((event_id, revision))
-        if row is None or source != row["source"]:
+        # A partial upload never counts as evidence. Join one row at a time
+        # to bound memory even if every retrieved message is several MiB.
+        row = store.db.execute(
+            """SELECT r.event_id,r.revision,r.project,r.source,r.thread,
+            r.key,r.role,r.at,r.text FROM revisions r JOIN heads h ON h.active=r.id
+            JOIN qdrant_receipts q ON q.event_id=r.event_id AND q.revision=r.revision
+            WHERE h.withdrawn=0 AND r.project=? AND r.source=? AND r.event_id=?
+            AND r.revision=? AND q.model_key=?""",
+            (project, source, event_id, revision, model_key),
+        ).fetchone()
+        if not row:
             continue
         parts = _chunks(row["text"])
         if not 0 <= chunk < len(parts) or parts[chunk][1:] != (start, end):
             continue
-        output.append(row)
-    return output[:limit]
+        hit = dict(row)
+        if len(hit["text"]) > 1200:
+            # Return an exact window around the winning passage even when
+            # its wording has no lexical overlap with the query.
+            pos = len(hit["text"].encode("utf-8")[:start].decode("utf-8"))
+            left = max(0, pos - 300)
+            text = hit["text"]
+            hit.update(
+                text=text[left : left + 1200],
+                text_offset=left,
+                text_total=len(text),
+                next_offset=left + 1200 if left + 1200 < len(text) else None,
+                text_complete=False,
+            )
+        output.append(hit)
+        if len(output) >= limit:
+            break
+    return output

@@ -14,6 +14,8 @@ The planner rejected the camera because dark clouds alone don't establish rain. 
 
 [Automatic capture](docs/automatic.md) · [Run the lab](docs/lab.md) · [Build it from scratch](docs/build.md) · [Connect agents](docs/agents.md) · [Local or Droplet](docs/hosting.md) · [Try semantic search](docs/hybrid.md)
 
+**[What the workshop reproduces](docs/review.md)** · [Give each client its own permissions](docs/readers.md#issue-limited-web-keys) · [Recover a paused hook](docs/hooks.md#recover-a-paused-hook)
+
 ## Your first handoff
 
 Use GitHub’s **Code** menu to clone or download this repository. Start a terminal at the repository root with Python 3.11+ and SQLite FTS5. The first exercise needs only the standard library. Use `python3` if that's how you start Python.
@@ -61,7 +63,7 @@ Two fictional providers deliver prompts and replies. A private exchange stays ou
 | Connect | How |
 | --- | --- |
 | Codex, Claude Code, Gemini CLI, Cursor | [Generate private hook settings](docs/hooks.md) for visible prompts and replies |
-| Antigravity | [App prompt hook or SDK turn callbacks](docs/automatic.md#antigravity-sdk) |
+| Antigravity | [App prompt hook or SDK callbacks](docs/automatic.md#antigravity-sdk), optional [response wrapper](docs/delta.md) |
 | OpenClaw | [Allowlist one direct conversation](docs/openclaw.md) |
 | Custom agents | [Send one visible message on stdin](docs/automatic.md#5-connect-a-custom-agent) |
 | ChatGPT, Muse, JSONL | [Watch a private inbox](docs/exports.md) for supplied exports |

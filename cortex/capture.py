@@ -3,6 +3,7 @@
 import hashlib
 import os
 import re
+import sqlite3
 import stat
 from datetime import datetime, timezone
 from pathlib import Path
@@ -31,14 +32,34 @@ CREATE TABLE IF NOT EXISTS files (
     project TEXT, source TEXT, name_hash TEXT, digest TEXT, completed TEXT,
     PRIMARY KEY(project,source,name_hash)
 );
+CREATE TABLE IF NOT EXISTS callbacks (
+    project TEXT, source TEXT, thread TEXT, role TEXT NOT NULL, fingerprint TEXT NOT NULL,
+    seen TEXT NOT NULL, seq INTEGER NOT NULL, PRIMARY KEY(project,source,thread)
+);
+CREATE TABLE IF NOT EXISTS suppressed (
+    project TEXT, source TEXT, thread TEXT, fingerprint TEXT,
+    PRIMARY KEY(project,source,thread,fingerprint)
+);
+CREATE TABLE IF NOT EXISTS feed_state (
+    project TEXT, source TEXT, failing INTEGER NOT NULL DEFAULT 0, stage TEXT, reason TEXT,
+    first_failure TEXT, last_failure TEXT, failures INTEGER NOT NULL DEFAULT 0,
+    last_success TEXT, last_retry TEXT, PRIMARY KEY(project,source)
+);
 """
+
+# A callback without a message ID is a replay only when it repeats the latest
+# callback in its thread, with the same role and text, within this window.
+REPLAY_WINDOW = 120
+STRICTNESS = {"normal": 0, "once": 1, "hold": 2}
+# Failure reasons are fixed codes. Exception text can quote a payload.
+REASONS = ("unreadable", "oversize", "malformed", "unsupported", "changed", "rejected", "error")
 
 # These patterns are a tripwire, never a proof that text is anonymous.
 SENSITIVE = re.compile(
     r"-----BEGIN [A-Z ]*PRIVATE KEY-----|\b(?:bearer|basic)\s+\S{8,}|"
     r"\b(?:api[-_ ]?key|password|passwd|access[-_ ]?token|secret)\s*[:=]|"
     r"\b(?:sk-|gh[pousr]_|github_pat_|xox[baprs]-)[\w-]{8,}|"
-    r"[\w.+-]+@[\w.-]+\.[a-z]{2,}|/(?:Users|home)/[^/\s]+|[a-z]:\\Users\\",
+    r"(?<![\w.+-])[\w.+-]+@[\w.-]+\.[a-z]{2,}|/(?:Users|home)/[^/\s]+|[a-z]:\\Users\\",
     re.IGNORECASE,
 )
 
@@ -144,52 +165,26 @@ def decision(mode, role, text):
     return "normal", True
 
 
-def _accept(store, policy, item, received):
-    db = store.db
-    project, source = policy["project"], policy["source"]
-    role, text = item["role"], item["text"]
-    if role not in ("user", "assistant") or not isinstance(text, str) or not text.strip():
-        raise ValueError("invalid visible event")
-    at = timestamp(item["at"] if item["at"] is not None else received)
-    thread = digest([project, source, item["thread"]])
-    native = item["key"]
-    if not isinstance(item["thread"], str) or not item["thread"].strip():
-        raise ValueError("missing thread")
-    # Some clients lack message IDs. Collapse identical text in the same
-    # role/thread conservatively. A replay must never unhide a private turn.
-    identity = ["native", native] if native is not None else ["content", digest(text)]
-    key = digest([thread, role, identity])
-    record = dict(
-        project=project, source=source, thread=thread, key=key, at=at, role=role, text=text
-    )
-    event_id = digest([project, source, thread, key])
-    fingerprint = digest([text, item["at"] if native is not None else None])
-    prior = db.execute("SELECT * FROM deliveries WHERE event_id=?", (event_id,)).fetchone()
-    scope = (project, source, thread)
-    row = db.execute(
-        "SELECT mode FROM privacy WHERE project=? AND source=? AND thread=?", scope
-    ).fetchone()
-    mode = row["mode"] if row else "normal"
-    if native is None and role == "user" and text.strip().lower().startswith("/cortex"):
-        # Without a stable message ID each command callback is a new command.
-        # The host must deliver commands in order. Hold remains the safe default.
-        mode, _ = decision(mode, role, text)
-        db.execute("INSERT OR REPLACE INTO privacy VALUES (?,?,?,?)", (*scope, mode))
-        return "skipped"
-    if prior:
-        if role == "user" and native is None and SENSITIVE.search(text) and mode == "normal":
-            db.execute("INSERT OR REPLACE INTO privacy VALUES (?,?,?,?)", (*scope, "once"))
-        if prior["fingerprint"] != fingerprint:
-            raise ValueError("changed event with the same identity")
-        return "retries"
+def _seconds(value):
+    return datetime.fromisoformat(value.replace("Z", "+00:00")).timestamp()
 
+
+def _commit(store, policy, scope, item, at, key, fingerprint, mode, received, hidden=False):
+    """Apply the privacy decision, then append or skip with one delivery receipt."""
+    db = store.db
+    project, source, thread = scope
+    role, text = item["role"], item["text"]
+    event_id = digest([project, source, thread, key])
     mode, allowed = decision(mode, role, text)
     # Honor older privacy controls in an export even if the cutoff falls
     # halfway through a hold. Never import the older message body.
-    allowed = allowed and at >= policy["since"]
+    allowed = allowed and not hidden and at >= policy["since"]
     db.execute("INSERT OR REPLACE INTO privacy VALUES (?,?,?,?)", (*scope, mode))
     revision = None
     if allowed:
+        record = dict(
+            project=project, source=source, thread=thread, key=key, at=at, role=role, text=text
+        )
         _, revision = identify(record)
         if db.execute("SELECT 1 FROM heads WHERE event_id=?", (event_id,)).fetchone():
             raise ValueError("event identity collision")
@@ -203,11 +198,180 @@ def _accept(store, policy, item, received):
     return result
 
 
+def _callback(store, policy, scope, item, at, mode, received):
+    """Some clients lack message IDs. Each callback is a new utterance unless it
+    repeats the latest one in the thread. Suppressed text stays suppressed."""
+    db = store.db
+    project, source, thread = scope
+    role, text = item["role"], item["text"]
+    # Opaque and scoped to one thread and role. No body is kept here.
+    mark = digest([thread, role, text])
+    latest = db.execute(
+        "SELECT * FROM callbacks WHERE project=? AND source=? AND thread=?", scope
+    ).fetchone()
+    if (
+        latest
+        and (latest["role"], latest["fingerprint"]) == (role, mark)
+        and abs(_seconds(at) - _seconds(latest["seen"])) <= REPLAY_WINDOW
+    ):
+        return "retries"
+    # v0.3 keyed these callbacks by content. Honor its receipts.
+    legacy = db.execute(
+        "SELECT disposition FROM deliveries WHERE event_id=?",
+        (digest([project, source, thread, digest([thread, role, ["content", digest(text)]])]),),
+    ).fetchone()
+    if legacy and legacy["disposition"] == "accepted" and latest is None:
+        return "retries"  # Ambiguous at the upgrade boundary, so treat it as a replay.
+    seq = (latest["seq"] if latest else 0) + 1
+    db.execute(
+        "INSERT OR REPLACE INTO callbacks VALUES (?,?,?,?,?,?,?)", (*scope, role, mark, at, seq)
+    )
+    if role == "user" and text.strip().lower().startswith("/cortex"):
+        # Without a stable message ID each command callback is a new command.
+        # The host must deliver commands in order. Hold remains the safe default.
+        mode, _ = decision(mode, role, text)
+        db.execute("INSERT OR REPLACE INTO privacy VALUES (?,?,?,?)", (*scope, mode))
+        return "skipped"
+    hidden = bool(legacy and legacy["disposition"] != "accepted") or bool(
+        db.execute(
+            "SELECT 1 FROM suppressed WHERE project=? AND source=? AND thread=? AND fingerprint=?",
+            (*scope, mark),
+        ).fetchone()
+    )
+    key = digest([thread, role, ["callback", seq]])
+    result = _commit(
+        store, policy, scope, item, at, key, digest([text, None]), mode, received, hidden
+    )
+    if result == "skipped":
+        db.execute("INSERT OR IGNORE INTO suppressed VALUES (?,?,?,?)", (*scope, mark))
+    return result
+
+
+def _scope(policy, item):
+    role, text = item["role"], item["text"]
+    if role not in ("user", "assistant") or not isinstance(text, str) or not text.strip():
+        raise ValueError("invalid visible event")
+    if not isinstance(item["thread"], str) or not item["thread"].strip():
+        raise ValueError("missing thread")
+    project, source = policy["project"], policy["source"]
+    return (project, source, digest([project, source, item["thread"]]))
+
+
+def _mode(db, scope):
+    row = db.execute(
+        "SELECT mode FROM privacy WHERE project=? AND source=? AND thread=?", scope
+    ).fetchone()
+    return row["mode"] if row else "normal"
+
+
+def _accept(store, policy, item, received):
+    db = store.db
+    scope = _scope(policy, item)
+    at = timestamp(item["at"] if item["at"] is not None else received)
+    mode = _mode(db, scope)
+    native = item["key"]
+    if native is None:
+        return _callback(store, policy, scope, item, at, mode, received)
+    key = digest([scope[2], item["role"], ["native", native]])
+    fingerprint = digest([item["text"], item["at"]])
+    prior = db.execute(
+        "SELECT fingerprint FROM deliveries WHERE event_id=?", (digest([*scope, key]),)
+    ).fetchone()
+    if prior:
+        if prior["fingerprint"] != fingerprint:
+            raise ValueError("changed event with the same identity")
+        return "retries"
+    return _commit(store, policy, scope, item, at, key, fingerprint, mode, received)
+
+
+def contain(store, project, source, adapter, item):
+    """After a failed callback, keep or tighten privacy. Never relax it.
+
+    If the callback would have been suppressed, record that so a later retry
+    cannot import its text. Returns False when nothing could be recorded."""
+    db = store.db
+    try:
+        db.executescript(SCHEMA)
+        with db:
+            db.execute("BEGIN IMMEDIATE")
+            policy = feed(db, project, source, adapter)
+            scope = _scope(policy, item)
+            mode = _mode(db, scope)
+            role, text, native = item["role"], item["text"], item["key"]
+            new, allowed = decision(mode, role, text)
+            if STRICTNESS[new] > STRICTNESS[mode]:
+                db.execute("INSERT OR REPLACE INTO privacy VALUES (?,?,?,?)", (*scope, new))
+            if allowed:
+                return True
+            if native is None:
+                db.execute(
+                    "INSERT OR IGNORE INTO suppressed VALUES (?,?,?,?)",
+                    (*scope, digest([scope[2], role, text])),
+                )
+            else:
+                key = digest([scope[2], role, ["native", native]])
+                db.execute(
+                    "INSERT OR IGNORE INTO deliveries VALUES (?,?,?,?,?,?,?,?)",
+                    (
+                        digest([*scope, key]),
+                        project,
+                        source,
+                        digest([text, item["at"]]),
+                        "skipped",
+                        None,
+                        now(),
+                        0,
+                    ),
+                )
+        return True
+    except (KeyError, TypeError, ValueError, sqlite3.Error):
+        return False
+
+
+def _state(store, project, source, failure):
+    """Record the latest outcome. Recording must never mask the original error."""
+    db = store.db
+    at = now()
+    try:
+        db.executescript(SCHEMA)
+        with db:
+            db.execute("BEGIN IMMEDIATE")
+            feed(db, project, source)
+            db.execute(
+                "INSERT OR IGNORE INTO feed_state(project,source) VALUES (?,?)", (project, source)
+            )
+            if failure is None:
+                db.execute(
+                    "UPDATE feed_state SET failing=0, last_success=? WHERE project=? AND source=?",
+                    (at, project, source),
+                )
+            else:
+                stage, reason = failure
+                db.execute(
+                    """UPDATE feed_state SET first_failure=CASE WHEN failing THEN first_failure
+                       ELSE ? END, failing=1, stage=?, reason=?, last_failure=?,
+                       failures=failures+1 WHERE project=? AND source=?""",
+                    (at, stage, reason if reason in REASONS else "error", at, project, source),
+                )
+        return True
+    except (ValueError, sqlite3.Error):
+        return False
+
+
+def failed(store, project, source, stage, reason):
+    return _state(store, project, source, (stage, reason))
+
+
+def succeeded(store, project, source):
+    return _state(store, project, source, None)
+
+
 def capture(store, project, source, adapter, items, file_digest=None, name_hash=None, ignored=0):
     """Commit the privacy state, accepted revisions and delivery receipts together."""
     db = store.db
     received = now()
     counts = {"accepted": 0, "skipped": ignored, "retries": 0}
+    db.executescript(SCHEMA)  # Additive tables for a v0.3 database.
     with db:
         db.execute("BEGIN IMMEDIATE")
         policy = feed(db, project, source, adapter)
@@ -233,6 +397,14 @@ def capture(store, project, source, adapter, items, file_digest=None, name_hash=
                 source,
             ),
         )
+        if counts["retries"]:
+            db.execute(
+                "INSERT OR IGNORE INTO feed_state(project,source) VALUES (?,?)", (project, source)
+            )
+            db.execute(
+                "UPDATE feed_state SET last_retry=? WHERE project=? AND source=?",
+                (received, project, source),
+            )
     return counts
 
 

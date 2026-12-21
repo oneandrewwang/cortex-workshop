@@ -1,17 +1,16 @@
 """A loopback reader. The operator chooses the databases and scope at startup."""
 
-import hmac
 import json
 import secrets
 import sys
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from threading import Lock
+from threading import BoundedSemaphore, Lock
 
-from . import history, monitor
-from .records import encode
-from .retrieval import scope
+from . import access, history, monitor
+from .records import _unique, encode
+from .retrieval import page, scope
 from .store import COLUMNS, Store
 
 ASSETS = {
@@ -24,7 +23,7 @@ ASSETS = {
 PAGE = 24
 
 
-def transcript(store, project, sources, event_id, revision, offset=None):
+def transcript(store, project, sources, event_id, revision, offset=None, passage=None):
     """Resolve the exact anchor first. Its source and thread select the page."""
     if not isinstance(event_id, str) or not isinstance(revision, str):
         raise ValueError("expected a citation")
@@ -52,11 +51,33 @@ def transcript(store, project, sources, event_id, revision, offset=None):
             offset = position // PAGE * PAGE
         if type(offset) is not int or not 0 <= offset < total:
             raise ValueError("invalid page")
+        if passage is not None and (
+            not isinstance(passage, dict) or set(passage) != {"event_id", "revision", "offset"}
+        ):
+            raise ValueError("invalid passage")
         rows = db.execute(
-            f"SELECT {COLUMNS} {thread} ORDER BY r.at,r.id LIMIT ? OFFSET ?",
+            f"SELECT r.id {thread} ORDER BY r.at,r.id LIMIT ? OFFSET ?",
             (*args, PAGE, offset),
         ).fetchall()
-        messages = [dict(row) for row in rows]
+        messages = []
+        resolved = False
+        for (row_id,) in rows:
+            item = dict(
+                db.execute(
+                    f"SELECT {COLUMNS} FROM {prefix}revisions r WHERE r.id=?", (row_id,)
+                ).fetchone()
+            )
+            position = None
+            if (
+                passage
+                and item["event_id"] == passage["event_id"]
+                and item["revision"] == passage["revision"]
+            ):
+                position = passage["offset"]
+                resolved = True
+            messages.append(page(item, position))
+        if passage and not resolved:
+            raise LookupError("passage unavailable")
         if prefix:
             for message in messages:
                 pointer = db.execute(
@@ -76,6 +97,33 @@ def transcript(store, project, sources, event_id, revision, offset=None):
     }
 
 
+class ReaderServer(ThreadingHTTPServer):
+    """Limit outstanding requests, including idle connections."""
+
+    def __init__(self, *args):
+        self.slots = BoundedSemaphore(16)
+        super().__init__(*args)
+
+    def process_request(self, request, client_address):
+        if not self.slots.acquire(blocking=False):
+            self.shutdown_request(request)
+            return
+        try:
+            super().process_request(request, client_address)
+        except BaseException:
+            self.slots.release()
+            raise
+
+    def process_request_thread(self, request, client_address):
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            self.slots.release()
+
+    def handle_error(self, request, client_address):
+        pass  # A broken connection must not log a client or its request.
+
+
 def make_server(
     db: Path,
     project: str,
@@ -86,23 +134,50 @@ def make_server(
     model_dir=None,
     qdrant=None,
     archive=None,
+    grants=(),
 ):
     project, *sources = scope(project, sources)
     if not key or not key.isascii() or not 0 <= port <= 65535:
         raise ValueError("invalid web configuration")
+    issued = access.issue(project, sources, grants, archive=bool(archive))
+    clients = {**issued, key: access.Grant("owner", "owner", tuple(sources))}
     # Serialize inference so repeated requests can't load multiple large models.
     gate = Lock()
 
-    def respond(route, request):
+    def respond(grant, route, request):
         if not isinstance(request, dict):
             raise ValueError("expected a JSON object")
+        allowed = access.authorize(grant, route, request)
         use_history = request.get("history", False)
         if type(use_history) is not bool or (use_history and not archive):
             raise ValueError("archive unavailable")
-        source = request.get("source")
-        if source is not None and source not in sources:
-            raise ValueError("invalid source")
-        allowed = sources if source is None else [source]
+        if route == "/v1/history":
+            options = {k: v for k, v in request.items() if k not in {"source", "history", "query"}}
+            return history.search(
+                archive,
+                project,
+                allowed,
+                request["query"],
+                model_dir=model_dir,
+                qdrant=qdrant,
+                **options,
+            )
+        if route in ("/v1/evidence", "/v1/history/evidence"):
+            citation = request["event_id"], request["revision"]
+            if not all(isinstance(value, str) for value in citation):
+                raise ValueError("invalid citation")
+            if use_history:
+                return page(
+                    history.evidence(archive, project, allowed, *citation),
+                    request.get("offset"),
+                    request.get("limit"),
+                )
+            with Store(db, readonly=True) as reader:
+                return page(
+                    reader.evidence(project, allowed, *citation),
+                    request.get("offset"),
+                    request.get("limit"),
+                )
         mode = request.get("mode", "hybrid")
         if mode not in ("hybrid", "text"):
             raise ValueError("invalid mode")
@@ -118,8 +193,22 @@ def make_server(
                     request["event_id"],
                     request["revision"],
                     request.get("offset"),
+                    request.get("passage"),
                 )
-        if route == "/api/search":
+        if route == "/v1/context":
+            with Store(
+                db, readonly=True, model_dir=model, qdrant=qdrant if model else None
+            ) as reader:
+                args = (project, allowed, request["query"], request.get("budget", 2400))
+                version = request.get("version", 1)
+                if type(version) is not int or version not in (1, 2):
+                    raise ValueError("invalid handoff version")
+                if version == 2:
+                    from .continuity import handoff
+
+                    return handoff(reader, *args)
+                return reader.context(*args)
+        if route in ("/api/search", "/v1/search"):
             start = time.monotonic()
             if use_history:
                 result = history.search(
@@ -127,7 +216,7 @@ def make_server(
                     project,
                     allowed,
                     request["query"],
-                    mode="auto" if model else "keyword",
+                    mode="deep" if model else "keyword",
                     budget=32000,
                     limit=20,
                     model_dir=model,
@@ -137,17 +226,22 @@ def make_server(
                 with Store(
                     db, readonly=True, model_dir=model, qdrant=qdrant if model else None
                 ) as reader:
-                    result = reader.search(project, allowed, request["query"], 20)
+                    result = reader.search(
+                        project, allowed, request["query"], request.get("limit", 20)
+                    )
             return dict(result, elapsed_ms=round((time.monotonic() - start) * 1000))
         if request:
             raise ValueError("unexpected arguments")
         with Store(db, readonly=True, model_dir=model_dir, qdrant=qdrant) as reader:
-            if route == "/api/status":
+            if route in ("/api/status", "/v1/status"):
                 return dict(
-                    reader.status(project, sources), history=bool(archive), semantic=bool(model_dir)
+                    reader.status(project, allowed),
+                    history=bool(archive) and grant.operation == "owner",
+                    semantic=bool(model_dir),
+                    monitor=grant.operation == "owner",
                 )
-            if route == "/api/monitor":
-                return monitor.report(reader, project, sources)
+            if route in ("/api/monitor", "/v1/monitor"):
+                return monitor.report(reader, project, allowed)
         raise LookupError("unknown route")
 
     class Handler(BaseHTTPRequestHandler):
@@ -177,7 +271,9 @@ def make_server(
             host = self.headers.get("Host")
             port = self.server.server_port
             return (
-                host in {f"127.0.0.1:{port}", f"localhost:{port}"}
+                len(self.headers.get_all("Host", [])) == 1
+                and len(self.headers.get_all("Origin", [])) <= 1
+                and host in {f"127.0.0.1:{port}", f"localhost:{port}"}
                 and self.headers.get("Origin") in (None, f"http://{host}")
                 and self.headers.get("Sec-Fetch-Site") in (None, "same-origin", "none")
             )
@@ -189,24 +285,34 @@ def make_server(
             self.reply(200, (Path(__file__).parent / "web" / name).read_bytes(), mime)
 
         def do_POST(self):
-            auth = self.headers.get("Authorization", "")
-            if (
-                not self.local()
-                or not auth.isascii()
-                or not hmac.compare_digest(auth, "Bearer " + key)
-            ):
+            grant = access.authenticate(self.headers, clients)
+            if not self.local() or grant is None:
                 return self.reply(401, {"error": "Check the access key and local address."})
             try:
                 size = int(self.headers.get("Content-Length", "0"))
                 if (
-                    not 1 <= size <= 16384
+                    len(self.headers.get_all("Content-Length", [])) != 1
+                    or not 1 <= size <= 16384
                     or self.headers.get_content_type() != "application/json"
                     or "Transfer-Encoding" in self.headers
                 ):
                     raise ValueError("invalid input")
-                request = json.loads(self.rfile.read(size).decode("utf-8"))
-                with gate:
-                    result = respond(self.path, request)
+                request = json.loads(
+                    self.rfile.read(size).decode("utf-8"), object_pairs_hook=_unique
+                )
+                needs_model = (
+                    model_dir
+                    and self.path in {"/api/search", "/v1/search", "/v1/context", "/v1/history"}
+                    and isinstance(request, dict)
+                    and request.get("mode") not in ("text", "keyword")
+                )
+                if needs_model:
+                    with gate:
+                        result = respond(grant, self.path, request)
+                else:
+                    result = respond(grant, self.path, request)
+            except PermissionError:
+                return self.reply(403, {"error": "Operation unavailable for this key."})
             except KeyError:
                 return self.reply(400, {"error": "Missing fields."})
             except LookupError:
@@ -219,10 +325,12 @@ def make_server(
                 return self.reply(503, {"error": "Reader unavailable. Check the local service."})
             self.reply(200, result)
 
-    return ThreadingHTTPServer(("127.0.0.1", port), Handler)
+    server = ReaderServer(("127.0.0.1", port), Handler)
+    server.issued = issued
+    return server
 
 
-def run_web(db, project, sources, model_dir, qdrant, archive, port):
+def run_web(db, project, sources, model_dir, qdrant, archive, port, grants=()):
     if not sys.stderr.isatty():
         raise ValueError("start web in an interactive terminal to protect the temporary key")
     key = secrets.token_urlsafe(32)
@@ -235,7 +343,10 @@ def run_web(db, project, sources, model_dir, qdrant, archive, port):
         model_dir=model_dir,
         qdrant=qdrant,
         archive=archive,
+        grants=grants,
     ) as server:
         print(f"Open http://127.0.0.1:{server.server_port}/  •  Ctrl+C to stop", file=sys.stderr)
         print(f"Temporary access key  {key}", file=sys.stderr)
+        for token, client in server.issued.items():
+            print(f"{client.name} ({client.operation})  {token}", file=sys.stderr)
         server.serve_forever()

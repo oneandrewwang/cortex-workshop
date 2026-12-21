@@ -17,6 +17,11 @@ MAX_CANDIDATES = 500
 MIN_SIMILARITY = 0.25
 
 
+def minimum_score(key: str) -> float:
+    """Different encoders have different cosine baselines. Calibrate with negatives."""
+    return 0.80 if key == manifest_key(e5.FILES) else MIN_SIMILARITY
+
+
 def manifest_key(manifest: dict) -> str:
     key = "|".join(f"{name}:{digest}" for name, digest in manifest.items())
     if manifest is e5.FILES:
@@ -73,7 +78,8 @@ def nearest(folder: Path, query: str, candidates: list[dict]) -> list[str]:
     # A dot product between normalized vectors is cosine similarity.
     scores = vectors @ encode_query(folder, query)
     ranked = sorted(zip(scores, candidates), key=lambda pair: (-pair[0], pair[1]["event_id"]))
-    return [row["event_id"] for score, row in ranked if score >= MIN_SIMILARITY]
+    threshold = minimum_score(model_key(folder))
+    return [row["event_id"] for score, row in ranked if score >= threshold]
 
 
 def fuse(lexical: list[str], semantic: list[str]) -> list[str]:

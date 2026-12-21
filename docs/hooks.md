@@ -31,7 +31,7 @@ Unsupported events return `None`.
 
 Identifiers are opaque values from the hook payload. The writer hashes them and incorporates the role into the event identity. A session or conversation
 identifier is used for `thread`, never as the sole `key`. When a public event
-has no reliable message identifier, `key` is `None` and the writer collapses identical text in the same role and thread. That can merge genuine repeated prompts. Antigravity may invoke a hook more than once per turn. Where a reliable timestamp is absent the collector records receipt time.
+has no reliable message identifier, `key` is `None`. Only an identical latest callback for that thread and role within 120 seconds normally counts as a retry. A reply between two identical prompts preserves both prompts. Review the [exceptions for suppressed text and upgrades](monitoring.md). Antigravity may invoke a hook more than once per turn. Where a reliable timestamp is absent the collector records receipt time.
 
 The optional `at` value is retained only when `at` or `timestamp` parses as an
 explicit UTC ISO 8601 time. Naive local times and non-UTC offsets become `None`.
@@ -72,6 +72,35 @@ Merge the printed fragment locally. Preserve existing entries. Use the smallest 
 | Cursor | `.cursor/hooks.json` | Version 1 event arrays |
 | Antigravity | `.agents/hooks.json` | One named `PreInvocation` handler |
 
-A recipe points at the executable [hook.sh](../examples/hook.sh). It takes four arguments in order, the absolute database path, project, source and adapter. It reads one JSON object on stdin and returns a small JSON acknowledgment without message text. Keep the local virtual environment at `.venv` in the trusted checkout. These recipes target macOS and Linux. The generic adapter is called by your own code or the [OpenClaw example](openclaw.md).
+A recipe points at the executable [hook.sh](../examples/hook.sh). It takes four arguments in order, the absolute database path, project, source and adapter. It reads one JSON object on stdin. The [host launcher](../cortex/host_hook.py) is silent for Claude and Codex. It prints an empty JSON object for Gemini and Antigravity, or a continue acknowledgment for Cursor. Keep the local virtual environment at `.venv` in the trusted checkout. These recipes target macOS and Linux. The generic adapter is called by your own code or the [OpenClaw example](openclaw.md).
 
 Check the installed client's configuration UI and send a synthetic prompt after enabling hooks. A matching `health` count and two verified messages establish prompt and reply capture for that client mode. If the provider doesn't supply both fields, document the gap. The repository never installs hooks for you.
+
+## Recover a paused hook
+
+The installed recipe and the diagnostic CLI serve different jobs. Run the CLI
+directly with synthetic stdin to see a failure exit code. The installed recipe
+serializes callbacks for one source using a private file lock. Before a write
+it marks a one-byte state file next to the database. A successful write clears
+the marker. A failed callback may have carried a privacy command, so the host
+can continue while the source stops collecting. A broken installation that
+cannot establish private state exits with an error. Check the monitor for
+`hook_paused` and watch for missing canaries too.
+
+1. Disable the affected recipe. Check database access, disk space and the
+   adapter's visible fields. Treat any missing callbacks as a coverage gap.
+2. Review which conversations still need privacy holds. End affected sessions
+   or leave the recipe disabled until capture is appropriate for every active
+   thread. This pause covers the installed recipe for the whole source.
+3. After review, substitute the exact enrolled project, source and adapter.
+
+```sh
+.venv/bin/python -m cortex.host_hook --rearm "$DB" sky planner claude
+```
+
+This only clears the recipe marker. Existing per-thread holds remain.
+Re-enable the recipe and check a new harmless prompt and reply in the
+monitor, search and exact evidence. No raw input is queued for replay. A pause drops subsequent callbacks without counting them.
+The direct CLI and custom integrations do not use this recipe marker.
+Keep the database and its private state files together across moves and
+restores. Verify holds after a restore before reconnecting any client.

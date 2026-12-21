@@ -88,6 +88,10 @@ class MonitorTests(unittest.TestCase):
                 ("2025-01-01T00:09:00Z", "2024-12-31T00:00:00Z", "sky", "planner"),
             )
             store.db.execute(
+                "INSERT INTO feed_state(project,source,last_retry) VALUES (?,?,?)",
+                ("sky", "planner", "2025-01-01T00:05:00Z"),
+            )
+            store.db.execute(
                 "INSERT INTO privacy VALUES (?,?,?,?)", ("sky", "planner", "thread-a", "hold")
             )
             store.db.execute(
@@ -191,7 +195,39 @@ class MonitorTests(unittest.TestCase):
             self.assertEqual(result["backup"]["status"], "ok")
             self.assertNotIn("search_canary", result["sources"][0]["issues"])
 
-    def test_qdrant_loss_is_a_warning(self) -> None:
+    def test_latest_message_must_be_searchable(self):
+        with Store(self.db) as store:
+            store.ingest(
+                [
+                    dict(
+                        project="sky",
+                        source="planner",
+                        thread="thread-a",
+                        key="latest",
+                        role="user",
+                        at=NOW,
+                        text="Fresh signal",
+                    )
+                ]
+            )
+            with store.db:
+                store.db.execute("DELETE FROM words WHERE rowid=(SELECT max(id) FROM revisions)")
+            self.assertEqual(report(store, "sky", ["planner"], now=NOW)["status"], "critical")
+
+    def test_surplus_warns_without_losing_coverage(self):
+        stats = dict(
+            current=1, indexed=1, remaining=0, remote="surplus", expected_points=1, remote_points=2
+        )
+        with (
+            Store(self.db, readonly=True) as store,
+            patch("cortex.qdrant.coverage", return_value=stats),
+        ):
+            store.qdrant = "http://127.0.0.1:6333"
+            result = report(store, "sky", ["planner"], now=NOW)
+        self.assertEqual(result["status"], "warning")
+        self.assertEqual(result["qdrant"]["remote"], "surplus")
+
+    def test_qdrant_loss_is_critical(self) -> None:
         with (
             Store(self.db) as store,
             patch(
@@ -210,7 +246,7 @@ class MonitorTests(unittest.TestCase):
             result = report(store, "sky", ["planner"], now=NOW)
         self.assertEqual(result["qdrant"]["remote"], "loss-detected")
         self.assertIn("qdrant_loss", result["sources"][0]["issues"])
-        self.assertEqual(result["status"], "warning")
+        self.assertEqual(result["status"], "critical")
 
     def test_optional_backup_check_reports_missing_without_touching_database(self) -> None:
         missing = Path(self.tmp.name) / "no-backup.sqlite3"
@@ -262,6 +298,86 @@ class MonitorTests(unittest.TestCase):
         with contextlib.redirect_stdout(output):
             code = main(["--db", str(self.db), "--project", "sky", "--source", "missing"])
         self.assertEqual(code, 2)
+
+    def test_cumulative_retry_counter_alone_does_not_warn(self) -> None:
+        with Store(self.db) as store:
+            store.db.execute("UPDATE feeds SET retries=7 WHERE source='planner'")
+            store.db.commit()
+            result = report(store, "sky", ["planner"], now=NOW)
+            self.assertNotIn("retries", result["sources"][0]["issues"])
+            self.assertEqual(result["sources"][0]["details"]["retries"], 7)
+            store.db.execute(
+                "INSERT INTO feed_state(project,source,last_retry) VALUES (?,?,?)",
+                ("sky", "planner", "2024-12-31T00:00:00Z"),
+            )
+            store.db.commit()
+            result = report(store, "sky", ["planner"], now=NOW, retry_window=3600)
+        self.assertNotIn("retries", result["sources"][0]["issues"])
+        self.assertEqual(result["status"], "ok")
+
+    def test_real_hook_failure_is_critical_until_recovery(self) -> None:
+        from cortex import collector
+
+        def callback(store: Store, data: bytes) -> None:
+            collector.hook(store, "sky", "planner", "generic", io.BytesIO(data))
+
+        with Store(self.db) as store:
+            with self.assertRaises(ValueError):
+                callback(store, b'{"text":"Private failing words"}')
+            result = report(store, "sky", ["planner"], now=NOW)
+            row = result["sources"][0]
+            self.assertIn("failed", row["issues"])
+            self.assertEqual(result["status"], "critical")
+            failure = row["details"]["failure"]
+            self.assertEqual((failure["active"], failure["stage"]), (True, "hook"))
+            self.assertEqual((failure["reason"], failure["failures"]), ("unsupported", 1))
+            self.assertNotIn("Private failing", json.dumps(result))
+            event = {
+                "thread": "thread-a",
+                "role": "user",
+                "text": "Recovered words",
+                "key": "message-r",
+                "at": NOW,
+            }
+            callback(store, json.dumps(event).encode())
+            store.db.execute("UPDATE feeds SET last_event=? WHERE source='planner'", (NOW,))
+            store.db.commit()
+            result = report(store, "sky", ["planner"], now=NOW)
+        row = result["sources"][0]
+        self.assertNotIn("failed", row["issues"])
+        self.assertEqual(row["status"], "ok")
+        self.assertEqual(row["details"]["failure"]["active"], False)
+        self.assertEqual(row["details"]["failure"]["last_failure"] is not None, True)
+
+    def test_export_scan_failure_reaches_the_monitor_and_prometheus(self) -> None:
+        from cortex import collector
+
+        inbox = Path(self.tmp.name) / "inbox"
+        inbox.mkdir(mode=0o700)
+        (inbox / "private-name.jsonl").write_bytes(b"{")
+        (inbox / "private-name.jsonl").chmod(0o600)
+        with Store(self.db) as store:
+            enroll(store, "sky", "exports", "export-jsonl", since="2025-01-01T00:00:00Z")
+            self.assertEqual(collector.scan(store, "sky", "exports", "jsonl", inbox)["errors"], 1)
+            result = report(store, "sky", ["exports"], now=NOW)
+        from cortex.monitor import _prometheus
+
+        row = result["sources"][0]
+        self.assertIn("failed", row["issues"])
+        self.assertEqual(row["details"]["failure"]["reason"], "malformed")
+        self.assertNotIn("private-name", json.dumps(result))
+        metrics = _prometheus(result, "sky")
+        self.assertIn('cortex_source_failing{project="sky",source="exports"} 1', metrics)
+
+    def test_database_without_failure_state_still_reports(self) -> None:
+        with Store(self.db) as store:
+            store.db.execute("DROP TABLE feed_state")
+            store.db.execute("UPDATE feeds SET retries=3 WHERE source='planner'")
+            store.db.commit()
+        with Store(self.db, readonly=True) as store:
+            result = report(store, "sky", ["planner"], now=NOW)
+        self.assertEqual(result["status"], "ok")
+        self.assertNotIn("failure", result["sources"][0]["details"])
 
 
 if __name__ == "__main__":

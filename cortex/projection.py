@@ -99,7 +99,14 @@ def build(
     hybrid.encoder(database)
     _ensure_schema(store.db)
     marks = ",".join("?" for _ in sources)
-    rows = store.db.execute(
+    with store.db:
+        store.db.execute(
+            f"""DELETE FROM cortex_vectors WHERE model_key=? AND (event_id,revision) IN
+            (SELECT r.event_id,r.revision FROM revisions r JOIN heads h ON h.event_id=r.event_id
+            WHERE r.project=? AND r.source IN ({marks}) AND (h.withdrawn=1 OR h.active!=r.id))""",
+            (key, project, *sources),
+        )
+    candidates = store.db.execute(
         f"""SELECT r.event_id, r.revision, r.text FROM revisions r
         JOIN heads h ON h.active=r.id
         LEFT JOIN cortex_vectors v ON v.event_id=r.event_id AND v.revision=r.revision
@@ -108,7 +115,14 @@ def build(
             AND v.event_id IS NULL
         ORDER BY r.id LIMIT ?""",
         (key, project, *sources, batch),
-    ).fetchall()
+    )
+    rows, weight = [], 0
+    for row in candidates:
+        weight += len(row["text"].encode("utf-8"))
+        if rows and weight > 4 * 1024 * 1024:
+            break
+        rows.append(row)
+    candidates.close()
     vectors = _matrix(database, [row["text"] for row in rows])
     inserted = 0
     if rows:
@@ -147,9 +161,16 @@ def build(
 
 
 def rank(
-    store: Any, model_dir: Path, project: str, sources: list[str], query: str, limit: int = 50
+    store: Any,
+    model_dir: Path,
+    project: str,
+    sources: list[str],
+    query: str,
+    limit: int = 50,
+    *,
+    state=None,
 ) -> list[dict] | None:
-    """Return dense hits for a complete projection, or ``None`` if incomplete."""
+    """Return dense hits for indexed current heads, or ``None`` if unavailable."""
     if type(limit) is not int or not 1 <= limit <= 50:
         raise ValueError("limit must be from 1 to 50")
     project, *sources = scope(project, sources)
@@ -160,7 +181,9 @@ def rank(
     if table is None:
         return None
     current, indexed = _counts(store.db, project, sources, key)
-    if indexed != current:
+    if state is not None:
+        state.update(lagging=indexed < current, pending_backlog=current - indexed)
+    if current and not indexed:
         return None
     if current == 0:
         return []
@@ -179,6 +202,7 @@ def rank(
     # fetched in a second query after ranking, so a large projection does not
     # materialize every message body in memory.
     top: list[tuple[float, int, str, str]] = []
+    cutoff = hybrid.minimum_score(key)
     ordinal = 0
     for row in rows:
         dimension = int(row["dimension"])
@@ -191,7 +215,7 @@ def rank(
         if not math.isfinite(norm) or abs(norm - 1.0) > 0.02:
             return None
         score = float(vector @ query_vector)
-        if math.isfinite(score) and score >= hybrid.MIN_SIMILARITY:
+        if math.isfinite(score) and score >= cutoff:
             entry = (score, ordinal, row["event_id"], row["revision"])
             ordinal += 1
             if len(top) < limit:
@@ -209,30 +233,14 @@ def rank(
         WHERE h.withdrawn=0 AND r.project=? AND r.source IN ({",".join("?" for _ in sources)})
           AND r.event_id IN ({marks})""",
         (project, *sources, *selected),
-    ).fetchall()
+    )
+    from .retrieval import excerpt
+
     ranked: list[tuple[float, dict]] = []
     for row in text_rows:
         score, revision = selected.get(row["event_id"], (-1.0, ""))
         if row["revision"] != revision:
             continue
-        ranked.append(
-            (
-                score,
-                {
-                    key: row[key]
-                    for key in (
-                        "event_id",
-                        "revision",
-                        "project",
-                        "source",
-                        "thread",
-                        "key",
-                        "role",
-                        "at",
-                        "text",
-                    )
-                },
-            )
-        )
+        ranked.append((score, excerpt(dict(row), query, 1200)))
     ranked.sort(key=lambda item: (-item[0], item[1]["event_id"]))
     return [item[1] for item in ranked]

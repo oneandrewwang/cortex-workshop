@@ -103,6 +103,37 @@ class QdrantTests(unittest.TestCase):
                 self.assertEqual(hits[0]["text"], "The dome uses a rain sensor.")
                 self.assertEqual(qdrant.coverage(store, "sky", ["builder"])["current"], 0)
 
+    def test_lost_final_batch_has_no_receipt_and_recovers(self):
+        sent = []
+
+        def interrupt(store, method, path, body=None):
+            if method == "PUT" and "/points" in path:
+                sent.append(len(body["points"]))
+                if len(sent) == 3:
+                    return {"result": {"status": "pending"}}
+            return self.fake.request(store, method, path, body)
+
+        with (
+            patch.object(qdrant.hybrid, "encoder", return_value=FakeModel()),
+            patch.object(qdrant, "_request", side_effect=interrupt),
+            self.open_store() as store,
+        ):
+            store.ingest([note(2, "dome " * 6000)])
+            with self.assertRaises(qdrant.QdrantUnavailable):
+                qdrant.build(store, self.model_dir, "sky", ["planner"])
+            self.assertEqual(sent[:2], [1, 64])
+            self.assertEqual(
+                store.db.execute("SELECT count(*) FROM qdrant_receipts").fetchone()[0], 1
+            )
+            self.assertEqual(
+                store.db.execute("SELECT count(*) FROM vector_attempts").fetchone()[0], 1
+            )
+            self.assertEqual(
+                qdrant.build(store, self.model_dir, "sky", ["planner"])["remaining"], 0
+            )
+            self.assertEqual(qdrant.coverage(store, "sky", ["planner"])["remote"], "ok")
+            self.assertTrue(all(n <= 64 for n in sent))
+
     def test_loopback_validation_and_unavailable_fallback(self):
         with self.open_store() as store:
             store.qdrant = "http://remote.invalid:6333"
@@ -150,8 +181,8 @@ class QdrantTests(unittest.TestCase):
                 qdrant.build(store, self.model_dir, "sky", ["planner"])
                 self.fake.created = False
                 result = qdrant.build(store, self.model_dir, "sky", ["planner"])
-                self.assertEqual(result["indexed"], 0)
-                self.assertEqual(result["remaining"], 1)
+                self.assertEqual(result["indexed"], 1)
+                self.assertEqual(result["remaining"], 0)
 
     @unittest.skipUnless(
         os.getenv("CORTEX_TEST_QDRANT") and os.getenv("CORTEX_TEST_MODEL"),

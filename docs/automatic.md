@@ -27,7 +27,7 @@ This uses a disposable database, synthetic inputs and real local processes. It m
 | --- | --- | --- |
 | Codex or Claude Code prompt and stop events | [Project hook recipes](hooks.md) | Only participating surfaces that actually run the hooks |
 | Gemini CLI or Cursor visible callbacks | [Before and after hooks](hooks.md) | Hidden thoughts and tool calls excluded |
-| Antigravity App | [PreInvocation](hooks.md) | Prompt only. Use the SDK example below for both sides in your own app |
+| Antigravity App | [PreInvocation](hooks.md) | Prompt only. For replies use the SDK below or an [operator-provided response stream](delta.md) |
 | OpenClaw direct messages | [One explicit channel, account and conversation](openclaw.md) | Successful outbound events and eligible inbound events with IDs |
 | A custom app, agent runner or bot | [Generic callback](#5-connect-a-custom-agent) | You control which visible messages are passed in |
 | A ChatGPT or Muse export, or a JSONL feed | [Watched inbox](exports.md) | An operator or supported exporter still has to supply each file |
@@ -71,7 +71,7 @@ Each adapter sees only what its host delivers. Try disposable markers first, inc
 | `/cortex resume` alone | Release the thread hold without saving the command |
 | Unknown leading `/cortex` command | Start a persistent hold |
 
-These controls assume ordered, complete callbacks. A client may intercept slash commands, deliver partial answers or omit a stop. A prompt-only adapter cannot close a one-turn hold on its own. When in doubt **disable the hook in the client before entering sensitive information**. Stop any watcher, disable any scheduled delivery job and check the source with another canary. A hold affects this source and thread only. It cannot change what the provider, other hooks or earlier backups retain.
+These controls assume ordered, complete callbacks. A client may intercept slash commands, deliver partial answers or omit a stop. A prompt-only adapter cannot close a one-turn hold on its own. It stays held until an explicit `/cortex resume` reaches that same thread. A failed recipe may also [pause the whole source](hooks.md#recover-a-paused-hook). When in doubt **disable the hook in the client before entering sensitive information**. Stop any watcher, disable any scheduled delivery job and check the source with another canary. A hold affects this source and thread only. It cannot change what the provider, other hooks or earlier backups retain.
 
 The collector also suppresses some recognizable credential strings, email addresses and home paths. Names, proprietary text and arbitrary secrets can still pass through. Automatic capture stores visible text without manual review. Use only approved conversations. SQLite stores linkable fingerprints for deduplication, including suppressed events. Read [the privacy boundaries](../SECURITY.md).
 

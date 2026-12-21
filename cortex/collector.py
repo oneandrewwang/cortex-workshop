@@ -8,26 +8,44 @@ import sys
 import time
 from pathlib import Path
 
-from .capture import capture, enroll, health, private_path
+from .capture import capture, contain, enroll, failed, health, private_path, succeeded
 from .records import _unique, encode
 from .store import Store
 
-MAX_HOOK = 1024 * 1024
+# Room for a 4 MiB message after JSON escaping (up to 6 bytes per character).
+MAX_HOOK = 26 * 1024 * 1024
 
 
 def hook(store, project, source, adapter, stream):
     from .adapters import parse
 
-    raw = stream.read(MAX_HOOK + 1)
-    if len(raw) > MAX_HOOK:
-        raise ValueError("hook too large")
-    payload = json.loads(raw.decode("utf-8"), object_pairs_hook=_unique)
-    if not isinstance(payload, dict):
-        raise ValueError("invalid hook")
-    event = parse(adapter, payload)
-    if event is None and adapter == "generic":
-        raise ValueError("invalid generic event")
-    capture(store, project, source, adapter, [event] if event else [], ignored=int(event is None))
+    step, event = "unreadable", None
+    try:
+        raw = stream.read(MAX_HOOK + 1)
+        if len(raw) > MAX_HOOK:
+            step = "oversize"
+            raise ValueError("hook too large")
+        step = "malformed"
+        payload = json.loads(raw.decode("utf-8"), object_pairs_hook=_unique)
+        if not isinstance(payload, dict):
+            raise ValueError("invalid hook")
+        step = "unsupported"
+        event = parse(adapter, payload)
+        if event is None and adapter == "generic":
+            raise ValueError("invalid generic event")
+        step = "rejected"
+        items = [event] if event else []
+        capture(store, project, source, adapter, items, ignored=int(event is None))
+    except Exception as error:
+        # The rollback undid this callback's privacy change. Reapply only a
+        # stricter state, then record a fixed reason code for the monitor.
+        if event is not None:
+            contain(store, project, source, adapter, event)
+        if step == "rejected" and not isinstance(error, ValueError):
+            step = "error"
+        failed(store, project, source, "hook", step)
+        raise
+    succeeded(store, project, source)
     # This response goes to the host, never include the prompt or a receipt.
     return {"continue": True} if adapter == "cursor" else {}
 
@@ -54,14 +72,20 @@ def read_file(path):
 def scan(store, project, source, kind, inbox):
     from .exports import parse_export
 
-    directory = private_path(inbox, directory=True)
+    try:
+        directory = private_path(inbox, directory=True)
+    except Exception:
+        failed(store, project, source, "export", "unreadable")
+        raise
     suffixes = (".jsonl",) if kind == "jsonl" else (".json", ".zip")
     adapter = "export-" + kind
     counts = capture(store, project, source, adapter, [])
     counts.update(files=0, errors=0)
+    step = None
     for path in sorted(directory.iterdir()):
         if path.name.startswith(".") or path.suffix.lower() not in suffixes:
             continue
+        step = "unreadable"
         try:
             data = read_file(path)
             token = hashlib.sha256(data).hexdigest()
@@ -72,18 +96,28 @@ def scan(store, project, source, kind, inbox):
             ).fetchone()
             if old:
                 if old[0] != token:
+                    step = "changed"
                     raise ValueError("previously imported file changed")
                 continue
+            step = "malformed"
             items = parse_export(kind, data)
+            step = "rejected"
             result = capture(store, project, source, adapter, items, token, name_hash)
-        except Exception:
+        except Exception as error:
             # No receipt for this file. Fix it before the next scan. Processing
             # later files out of order could skip a privacy control.
+            if step == "rejected" and not isinstance(error, ValueError):
+                step = "error"
             counts["errors"] += 1
             break
         counts["files"] += 1
         for key, value in result.items():
             counts[key] += value
+    # Only a fixed reason code is kept, never a file name or exception text.
+    if counts["errors"]:
+        failed(store, project, source, "export", step)
+    else:
+        succeeded(store, project, source)
     return counts
 
 

@@ -73,7 +73,7 @@ directory.
 
 The parser accepts at most 16 MiB of input and 10,000 turns. Each archive member is limited to 8 MiB and total uncompressed size to 16 MiB. For larger downloads, prepare small reviewed JSONL batches outside the checkout. A provider's full ZIP may exceed these limits. ZIP member paths cannot escape
 their archive, and a ZIP must contain exactly one matching conversations file
-or manifest. Text is limited to 8,192 UTF-8 bytes per turn, matching the store.
+or manifest. Text is limited to 4 MiB of UTF-8 per turn, matching the store.
 Duplicate JSON keys, malformed JSON, missing branch links, cycles, invalid
 timestamps, oversize text, and ambiguous archives fail closed. Error messages
 do not print message text or identifiers.

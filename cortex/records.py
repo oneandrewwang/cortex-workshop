@@ -9,7 +9,8 @@ from typing import BinaryIO
 IDENTITY = ("project", "source", "thread", "key")
 FIELDS = {*IDENTITY, "role", "at", "text"}
 MAX_ROWS = 1_000
-MAX_FILE = 4 * 1024 * 1024
+MAX_TEXT_BYTES = 4 * 1024 * 1024
+MAX_FILE = 16 * 1024 * 1024
 
 
 def encode(value: object) -> bytes:
@@ -43,8 +44,8 @@ def validate(record: dict) -> None:
     except ValueError:
         raise ValueError("invalid calendar date") from None
     text = record["text"]
-    if not text.strip() or "\x00" in text or len(text.encode("utf-8")) > 8192:
-        raise ValueError("expected nonblank text up to 8192 UTF-8 bytes without NUL")
+    if not text.strip() or "\x00" in text or len(text.encode("utf-8")) > MAX_TEXT_BYTES:
+        raise ValueError("expected nonblank text up to 4 MiB of UTF-8 without NUL")
 
 
 def identify(record: dict) -> tuple[str, str]:
@@ -65,7 +66,7 @@ def read_batch(stream: BinaryIO) -> list[dict]:
     """Parse the whole small batch before opening a database for writing."""
     data = stream.read(MAX_FILE + 1)
     if len(data) > MAX_FILE:
-        raise ValueError("split this export into files of at most 4 MiB")
+        raise ValueError("split this export into files of at most 16 MiB")
     lines = data.rstrip(b"\n").split(b"\n")
     if not data.strip() or len(lines) > MAX_ROWS:
         raise ValueError("expected 1 to 1000 JSON lines")

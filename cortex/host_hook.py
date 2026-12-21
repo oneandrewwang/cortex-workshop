@@ -1,0 +1,108 @@
+"""Keep host output neutral, even if the capture database is busy.
+
+A missed callback might have been a privacy command. Pause the entire source
+until the operator checks it. Never spool unreviewed callback bodies to disk.
+"""
+
+import os
+import stat
+import sys
+from contextlib import contextmanager
+from pathlib import Path
+
+from . import collector
+from .capture import digest, feed, private_path
+from .recipes import EVENTS
+from .records import slug
+from .store import Store
+
+
+def marker(path, project, source):
+    scope_id = digest([Path(path).name, slug(project), slug(source)])
+    return Path(path).with_name("hook-" + scope_id + ".state")
+
+
+def paused(path, project, source):
+    try:
+        info = marker(path, project, source).lstat()
+    except FileNotFoundError:
+        return False
+    except OSError:
+        return True
+    if not stat.S_ISREG(info.st_mode):
+        return True
+    if info.st_size == 0:
+        return False
+    # Do not report a failure halfway through a healthy callback.
+    import fcntl
+
+    try:
+        with marker(path, project, source).open("rb") as stream:
+            fcntl.flock(stream, fcntl.LOCK_SH | fcntl.LOCK_NB)
+            return os.fstat(stream.fileno()).st_size != 0
+    except BlockingIOError:
+        return False
+    except OSError:
+        return True
+
+
+@contextmanager
+def gate(path, project, source):
+    import fcntl
+
+    flag = marker(path, project, source)
+    fd = os.open(flag, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
+    try:
+        private_path(flag)
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield fd
+    finally:
+        os.close(fd)
+
+
+def run(path, project, source, adapter, stream, *, rearm=False):
+    path = private_path(path)
+    if adapter not in EVENTS:
+        raise ValueError("expected a host adapter")
+    with gate(path, project, source) as fd:
+        if rearm:
+            with Store(path, readonly=True) as store:
+                feed(store.db, project, source, adapter)
+        else:
+            if os.fstat(fd).st_size:
+                return
+            # A crash or DB lock before SQLite records the failure leaves one
+            # byte. Only a completed capture or explicit rearm clears it.
+            os.write(fd, b"1")
+            os.fsync(fd)
+            try:
+                with Store(path) as store:
+                    store.db.execute("PRAGMA busy_timeout=750")
+                    collector.hook(store, project, source, adapter, stream)
+            except Exception:
+                return
+        os.ftruncate(fd, 0)
+        os.fsync(fd)
+
+
+def main(args):
+    rearm = args[:1] == ["--rearm"]
+    if rearm:
+        args = args[1:]
+    try:
+        path, project, source, adapter = args
+        run(Path(path), project, source, adapter, sys.stdin.buffer, rearm=rearm)
+    except Exception:
+        # No safe private state file. Signal an installation failure without
+        # disclosing a path or the host's input.
+        return 1
+    if not rearm:
+        if adapter == "cursor":
+            print('{"continue":true}')
+        elif adapter in ("gemini", "antigravity"):
+            print("{}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

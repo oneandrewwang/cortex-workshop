@@ -42,7 +42,10 @@ With these eight messages, the pinned model and a three-hit cutoff, I measured t
 | Mode | Cases passed | Citations checked | What went wrong |
 | --- | ---: | ---: | --- |
 | SQLite FTS5 | 6/8 | 10 | Missed “reboot” and “shut during precipitation” |
-| FTS5 and local embeddings | 7/8 | 16 | Suggested the poster for “rejected visualization” |
+| FTS5 and Potion | 7/8 | 16 | Suggested the poster for “rejected visualization” |
+| FTS5 and multilingual E5 | 6/8 | 16 | Missed the requested citation for “reboot” and returned unrelated results for “rejected visualization” |
+
+Use the [E5 model directory](full-stack.md) with the same `examples.evaluate --model-dir` command to reproduce the last row. These are on-demand local scans with no Qdrant server. The separate [service lab](qdrant.md) tests chunking, recovery, filtering and a negative query against Qdrant.
 
 A valid citation can support an irrelevant result. Keep a negative case in your own tests. These eight synthetic questions illustrate the trade-off. They cannot predict accuracy on a different corpus.
 
@@ -50,10 +53,10 @@ A valid citation can support an irrelevant result. Keep a negative case in your 
 
 1. Take one SQLite snapshot. Select only current events for the configured project and sources.
 2. Rank word matches with FTS5. Use [Model2Vec](https://github.com/MinishLab/model2vec) to encode the same scope and the query locally. Normalized vectors let us use a dot product for cosine similarity.
-3. Keep vector matches scoring at least 0.25, an adjustable teaching choice. Rank them by similarity. Add `1 / (60 + position)` for each list an event appears in, starting at position one. A hit near the top of both lists gets two votes.
+3. Apply a cosine floor of 0.25 for Potion or 0.80 for multilingual E5. These are workshop defaults. Calibrate each encoder with both relevant and unrelated questions before relying on it. Rank them by similarity. Add `1 / (60 + position)` for each list an event appears in, starting at position one. A hit near the top of both lists gets two votes.
 4. Return the original rows in score order. Pack the brief once. No separate index can return stale text because we recompute from this snapshot.
 
-For up to 500 current messages, the workshop encodes this scope on demand. Above that limit, it uses the [persistent projection](projection.md) when complete. A partial or missing index triggers labeled lexical fallback. The persisted path fuses up to 500 lexical candidates and 50 semantic candidates, then packs the brief. Omission counts include lexical matches and the admitted dense shortlist. They cannot count every possible semantic neighbor.
+Without Qdrant, scopes up to 500 current messages and 4 MiB of text are encoded on demand. Larger scopes use the [persistent projection](projection.md). During indexing, word search sees new messages immediately and semantic ranking uses verified current vectors. Check `projection.pending_backlog`. No usable vectors means labeled lexical fallback. The persisted path fuses up to 500 lexical candidates and 50 semantic candidates, then packs the brief. Omission counts include lexical matches and the admitted dense shortlist. They cannot count every possible semantic neighbor.
 
 ## What other projects taught me
 

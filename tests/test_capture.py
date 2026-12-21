@@ -2,6 +2,7 @@
 
 import io
 import json
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -20,6 +21,15 @@ def turn(key, text, role="user", thread="demo"):
     return dict(thread=thread, role=role, text=text, key=key, at="2025-01-02T12:00:00Z")
 
 
+def said(text, role="user", thread="demo"):
+    """A callback from a client without message IDs or timestamps."""
+    return dict(thread=thread, role=role, text=text, key=None, at=None)
+
+
+def clock(minute, second=0):
+    return patch("cortex.capture.now", return_value=f"2025-01-02T12:{minute:02d}:{second:02d}Z")
+
+
 class CaptureTests(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -35,6 +45,44 @@ class CaptureTests(unittest.TestCase):
 
     def read(self):
         return self.store.status("sky", ["planner"])["sources"][0]["current"]
+
+    def test_long_final_answer_reassembles_through_the_cli(self):
+        capture.enroll(self.store, "sky", "writer", "codex", START)
+        text = "rain 水 🌧 " * 2500 + "spectrograph adjustment"
+        payload = dict(
+            hook_event_name="Stop",
+            turn_id="complete",
+            session_id="sky",
+            last_assistant_message=text,
+        )
+        collector.hook(self.store, "sky", "writer", "codex", io.BytesIO(encode(payload)))
+        hit = self.store.context("sky", ["writer"], "spectrograph", 1200)["hits"][0]
+        self.assertIn("spectrograph", hit["text"])
+        self.assertEqual(hit["text_total"], len(text))
+        args = [
+            sys.executable,
+            "-m",
+            "cortex",
+            "--db",
+            str(self.db),
+            "evidence",
+            hit["event_id"],
+            hit["revision"],
+            "--project",
+            "sky",
+            "--source",
+            "writer",
+        ]
+        joined = ""
+        for _ in range(4):
+            page = json.loads(subprocess.check_output(args))
+            self.assertEqual(page["text_offset"], len(joined))
+            self.assertLessEqual(len(page["text"]), 8192)
+            joined += page["text"]
+            if page["next_offset"] is None:
+                break
+            args = [*args[:12], "--offset", str(page["next_offset"])]
+        self.assertEqual(joined, text)
 
     def test_visibility_retry_and_cross_thread_boundaries(self):
         events = [
@@ -126,6 +174,9 @@ class CaptureTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     relay.receive(remote, "sky", "other", io.BytesIO(packet))
                 receipt = relay.receive(remote, "sky", "edge", io.BytesIO(packet))
+                with Store(self.db) as concurrent:
+                    with self.assertRaisesRegex(ValueError, "already in progress"):
+                        relay.deliver(concurrent, "sky", "edge")
                 attempts.append(receipt)
                 return {} if len(attempts) == 1 else receipt
 
@@ -207,3 +258,182 @@ class CaptureTests(unittest.TestCase):
         malformed = callback(b'{"prompt":"private text"')
         self.assertNotIn(b"private text", malformed.stderr)
         self.assertNotEqual(malformed.returncode, 0)
+
+
+class CallbackTests(unittest.TestCase):
+    """Claude, Gemini and Antigravity callbacks carry no message ID."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name).resolve()
+        self.db = self.root / "sample.db"
+        self.store = Store(self.db)
+        self.addCleanup(self.store.db.close)
+        capture.enroll(self.store, "sky", "chat", "claude", START)
+
+    def push(self, minute, *items, second=0):
+        with clock(minute, second):
+            return capture.capture(self.store, "sky", "chat", "claude", items)
+
+    def texts(self):
+        rows = self.store.db.execute("SELECT text FROM revisions ORDER BY id").fetchall()
+        return [row[0] for row in rows]
+
+    def hook(self, minute, prompt=None, reply=None, thread="session"):
+        if prompt is not None:
+            payload = {"hook_event_name": "UserPromptSubmit", "prompt": prompt}
+        else:
+            payload = {"hook_event_name": "Stop", "last_assistant_message": reply}
+        payload["session_id"] = thread
+        with clock(minute):
+            return collector.hook(self.store, "sky", "chat", "claude", io.BytesIO(encode(payload)))
+
+    def state(self):
+        row = self.store.db.execute("SELECT * FROM feed_state WHERE source='chat'").fetchone()
+        return dict(row) if row else None
+
+    def test_repeated_utterances_are_separate_messages(self):
+        self.push(0, said("yes"))
+        self.push(0, said("Done.", "assistant"), second=20)
+        self.push(0, said("yes"), second=40)
+        self.assertEqual(self.texts(), ["yes", "Done.", "yes"])
+
+    def test_immediate_same_role_replay_is_collapsed_only_inside_the_window(self):
+        self.assertEqual(self.push(0, said("yes"))["accepted"], 1)
+        self.assertEqual(self.push(1, said("yes"))["retries"], 1)
+        self.assertEqual(self.push(2, said("yes"), second=1)["accepted"], 1)
+        # The same text in another thread or role is never a replay.
+        result = self.push(2, said("yes", thread="other"), said("yes", "assistant"), second=2)
+        self.assertEqual(result["accepted"], 2)
+        self.assertEqual(len(self.texts()), 4)
+
+    def test_native_ids_stay_idempotent_beyond_the_window(self):
+        capture.enroll(self.store, "sky", "ids", "generic", START)
+        for minute in (0, 30):
+            with clock(minute):
+                result = capture.capture(self.store, "sky", "ids", "generic", [turn("a", "same")])
+        self.assertEqual((result["accepted"], result["retries"]), (0, 1))
+
+    def test_delayed_replay_after_resume_never_revives_hidden_text(self):
+        self.push(0, said("/cortex temporary"), said("forbidden plan"))
+        self.push(1, said("forbidden answer", "assistant"), said("/cortex resume"))
+        self.push(9, said("forbidden plan"), said("forbidden answer", "assistant"))
+        self.push(9, said("allowed now"), second=30)
+        self.assertEqual(self.texts(), ["allowed now"])
+        self.assertNotIn(b"forbidden", self.db.read_bytes())
+
+    def test_replay_of_a_once_message_rearms_the_reply_hold(self):
+        self.push(0, said("/cortex once"), said("forbidden question"))
+        self.push(0, said("forbidden reply", "assistant"), second=30)
+        self.push(5, said("forbidden question"), said("forbidden reply", "assistant"))
+        self.push(5, said("fine"), second=30)
+        self.assertEqual(self.texts(), ["fine"])
+        self.assertNotIn(b"forbidden", self.db.read_bytes())
+
+    def test_control_replays_are_collapsed_and_commands_stay_ordered(self):
+        self.push(0, said("/cortex temporary"))
+        self.assertEqual(self.push(0, said("/cortex temporary"), second=5)["retries"], 1)
+        self.push(0, said("hidden note"), second=10)
+        self.push(1, said("/cortex resume"), said("visible note"))
+        self.assertEqual(self.texts(), ["visible note"])
+
+    def test_operational_tables_hold_only_opaque_fingerprints(self):
+        self.push(0, said("/cortex temporary"), said("forbidden words"))
+        for table in ("callbacks", "suppressed", "deliveries", "privacy"):
+            for row in self.store.db.execute(f"SELECT * FROM {table}").fetchall():
+                for value in tuple(row):
+                    self.assertNotIn("forbidden", str(value))
+        self.assertNotIn(b"forbidden", self.db.read_bytes())
+
+    def test_v03_database_gains_tables_and_honors_old_content_receipts(self):
+        db = self.store.db
+        thread = capture.digest(["sky", "chat", "demo"])
+
+        def legacy(text, disposition, role="user"):
+            key = capture.digest([thread, role, ["content", capture.digest(text)]])
+            db.execute(
+                "INSERT INTO deliveries VALUES (?,?,?,?,?,?,?,?)",
+                (
+                    capture.digest(["sky", "chat", thread, key]),
+                    "sky",
+                    "chat",
+                    capture.digest([text, None]),
+                    disposition,
+                    None,
+                    START,
+                    0,
+                ),
+            )
+
+        with db:
+            for table in ("callbacks", "suppressed", "feed_state"):
+                db.execute(f"DROP TABLE {table}")
+            legacy("old hidden", "skipped")
+            legacy("old visible", "accepted")
+        self.assertEqual(self.push(0, said("old visible"))["retries"], 1)
+        self.assertEqual(self.push(9, said("old hidden"))["skipped"], 1)
+        self.assertEqual(self.push(9, said("old visible"), second=30)["accepted"], 1)
+        self.assertEqual(self.texts(), ["old visible"])
+
+    def test_failed_hook_keeps_hold_and_suppression_with_fixed_reason(self):
+        self.hook(0, prompt="ordinary start")
+        boom = sqlite3.OperationalError("database is locked: forbidden detail")
+        with patch("cortex.collector.capture", side_effect=boom):
+            with self.assertRaises(sqlite3.OperationalError):
+                self.hook(1, prompt="/cortex temporary")
+        self.assertEqual(self.state()["reason"], "error")
+        self.assertEqual(self.state()["failing"], 1)
+        self.hook(2, prompt="forbidden while held")
+        self.assertEqual(self.state()["failing"], 0)
+        with patch("cortex.collector.capture", side_effect=boom):
+            with self.assertRaises(sqlite3.OperationalError):
+                self.hook(3, prompt="forbidden unsent")
+        self.hook(4, prompt="/cortex resume")
+        self.hook(9, prompt="forbidden unsent")
+        self.hook(9, reply="visible reply")
+        self.assertEqual(self.texts(), ["ordinary start", "visible reply"])
+        self.assertNotIn(b"forbidden", self.db.read_bytes())
+
+    def test_failed_hook_never_relaxes_a_hold(self):
+        self.hook(0, prompt="/cortex temporary")
+        with patch("cortex.collector.capture", side_effect=sqlite3.OperationalError("x")):
+            with self.assertRaises(sqlite3.OperationalError):
+                self.hook(1, prompt="/cortex resume")
+        mode = self.store.db.execute("SELECT mode FROM privacy").fetchone()[0]
+        self.assertEqual(mode, "hold")
+
+    def test_hook_reasons_are_codes_and_unenrolled_sources_stay_untouched(self):
+        for data, reason in ((b'{"prompt":"forbidden', "malformed"), (b"[]", "malformed")):
+            with self.assertRaises(ValueError):
+                collector.hook(self.store, "sky", "chat", "claude", io.BytesIO(data))
+            self.assertEqual(self.state()["reason"], reason)
+        with patch("cortex.collector.MAX_HOOK", 4):
+            with self.assertRaises(ValueError):
+                collector.hook(self.store, "sky", "chat", "claude", io.BytesIO(b"{}   "))
+        self.assertEqual((self.state()["reason"], self.state()["failures"]), ("oversize", 3))
+        with self.assertRaises(ValueError):
+            collector.hook(self.store, "sky", "nobody", "claude", io.BytesIO(b"{}"))
+        self.assertIsNone(
+            self.store.db.execute("SELECT 1 FROM feed_state WHERE source='nobody'").fetchone()
+        )
+        self.assertNotIn(b"forbidden", self.db.read_bytes())
+
+    def test_export_scan_failure_is_recorded_and_cleared(self):
+        folder = self.root / "inbox"
+        folder.mkdir(mode=0o700)
+        capture.enroll(self.store, "sky", "files", "export-jsonl", START)
+        path = folder / "secret-name.jsonl"
+        path.write_bytes(b"{")
+        path.chmod(0o600)
+        self.assertEqual(collector.scan(self.store, "sky", "files", "jsonl", folder)["errors"], 1)
+        row = self.store.db.execute("SELECT * FROM feed_state WHERE source='files'").fetchone()
+        self.assertEqual((row["failing"], row["stage"], row["reason"]), (1, "export", "malformed"))
+        self.assertNotIn("secret-name", str(tuple(row)))
+        path.write_bytes(encode({**turn("a", "exported"), "channels": ["main"]}))
+        self.assertEqual(collector.scan(self.store, "sky", "files", "jsonl", folder)["errors"], 0)
+        row = self.store.db.execute("SELECT * FROM feed_state WHERE source='files'").fetchone()
+        self.assertEqual((row["failing"], row["failures"]), (0, 1))
+
+    def test_hook_limit_fits_a_four_megabyte_escaped_message(self):
+        self.assertGreaterEqual(collector.MAX_HOOK, 26 * 1024 * 1024)

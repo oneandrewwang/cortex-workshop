@@ -74,7 +74,7 @@ def _current_row(conn: sqlite3.Connection, project: str, source: str) -> sqlite3
         """SELECT r.id, r.event_id, r.revision, r.text
            FROM revisions r JOIN heads h ON h.active=r.id
            WHERE h.withdrawn=0 AND r.project=? AND r.source=?
-           ORDER BY r.id LIMIT 1""",
+           ORDER BY r.id DESC LIMIT 1""",
         (project, source),
     ).fetchone()
 
@@ -167,6 +167,11 @@ def _source_report(
         else:
             _add_issue(issues, "missing_source")
     else:
+        from .host_hook import paused
+
+        path = conn.execute("PRAGMA database_list").fetchone()[2]
+        if path and paused(path, project, source):
+            _add_issue(issues, "hook_paused")
         details.update(
             {
                 "adapter": feed["adapter"],
@@ -189,10 +194,33 @@ def _source_report(
         event_age = _age(now, feed["last_event"])
         if current and (event_age is None or event_age > _threshold(options, "quiet_after", 3600)):
             _add_issue(issues, "quiet")
-        if int(feed["retries"] or 0):
-            _add_issue(issues, "retries")
         if "failed" in feed.keys() and int(feed["failed"] or 0):
             _add_issue(issues, "failed")
+        state = (
+            conn.execute(
+                "SELECT * FROM feed_state WHERE project=? AND source=?", (project, source)
+            ).fetchone()
+            if _table(conn, "feed_state")
+            else None
+        )
+        if state is not None:
+            # Fixed reason codes and timestamps only. Never exception text.
+            details["failure"] = {
+                "active": bool(state["failing"]),
+                "stage": state["stage"],
+                "reason": state["reason"],
+                "since": state["first_failure"] if state["failing"] else None,
+                "last_failure": state["last_failure"],
+                "last_success": state["last_success"],
+                "failures": int(state["failures"] or 0),
+            }
+            details["last_retry"] = state["last_retry"]
+            if state["failing"]:
+                _add_issue(issues, "failed")
+            # The retries counter is cumulative. Warn only about a recent retry.
+            retry_age = _age(now, state["last_retry"])
+            if retry_age is not None and retry_age <= _threshold(options, "retry_window", 3600):
+                _add_issue(issues, "retries")
         held = (
             _count(
                 conn,
@@ -226,7 +254,7 @@ def _source_report(
     if issues:
         status = "warning"
     if any(
-        issue in {"missing_source", "search_canary", "evidence_canary", "failed"}
+        issue in {"missing_source", "search_canary", "evidence_canary", "failed", "hook_paused"}
         for issue in issues
     ):
         status = "critical"
@@ -313,6 +341,9 @@ def report(store: Store, project: str, sources: list[str], **options: Any) -> di
                 _add_issue(row["issues"], "qdrant_unavailable")
             if stats.get("remote") == "loss-detected":
                 _add_issue(row["issues"], "qdrant_loss")
+                row["status"] = "critical"
+            if stats.get("remote") == "surplus":
+                _add_issue(row["issues"], "qdrant_surplus")
             if stats.get("remaining", 0) > 0:
                 _add_issue(row["issues"], "qdrant_backlog")
             if row["issues"] and row["status"] == "ok":
@@ -321,7 +352,7 @@ def report(store: Store, project: str, sources: list[str], **options: Any) -> di
         qdrant = {
             "remote": next(
                 state
-                for state in ("unavailable", "loss-detected", "unknown", "ok")
+                for state in ("loss-detected", "unavailable", "surplus", "unknown", "ok")
                 if state in states
             )
         }
@@ -362,6 +393,10 @@ def _prometheus(result: dict[str, Any], project: str) -> str:
         for field in ("accepted", "skipped", "retries", "pending", "held_threads"):
             if field in row["details"]:
                 lines.append(f"cortex_source_{field}{{{labels}}} {row['details'][field]}")
+        failure = row["details"].get("failure")
+        if failure:
+            lines.append(f"cortex_source_failing{{{labels}}} {int(failure['active'])}")
+            lines.append(f"cortex_source_failures{{{labels}}} {failure['failures']}")
         stats = row["details"].get("qdrant", {})
         for field in ("indexed", "remaining", "expected_points", "remote_points"):
             if field in stats:
@@ -394,6 +429,7 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--prometheus", action="store_true")
     parser.add_argument("--poll-stale-after", type=float, default=900)
     parser.add_argument("--quiet-after", type=float, default=3600)
+    parser.add_argument("--retry-window", type=float, default=3600)
     parser.add_argument("--backup", type=Path)
     parser.add_argument("--backup-max-age", type=float, default=86400)
     return parser
@@ -417,6 +453,7 @@ def main(argv: list[str] | None = None) -> int:
                     args.sources,
                     poll_stale_after=args.poll_stale_after,
                     quiet_after=args.quiet_after,
+                    retry_window=args.retry_window,
                     backup_path=args.backup,
                     backup_max_age=args.backup_max_age,
                 )

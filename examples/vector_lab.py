@@ -117,12 +117,15 @@ def exercise(root: Path, endpoint: str, model: Path):
         writer.ingest(messages)
         first = qdrant.build(writer, model, "sky", sources, batch=2)
         assert first["remaining"] == len(messages) - 2
-        assert "incomplete" in writer.search("sky", sources, "rain")["ranking"]
+        partial = writer.search("sky", sources, "rain")
+        assert partial["ranking"] == "fts5+qdrant-rrf"
+        assert partial["projection"]["pending_backlog"] == first["remaining"]
         assert not qdrant.build(writer, model, "sky", sources)["remaining"]
         with Store(db, readonly=True, model_dir=model, qdrant=endpoint) as reader:
             result = reader.search("sky", ["builder"], "wet restart")
             assert result["ranking"] == "fts5+qdrant-rrf", result["ranking"]
             assert all(hit["source"] == "builder" for hit in result["hits"])
+            assert not reader.search("sky", sources, "pizza toppings")["hits"]
             hits = reader.search("sky", sources, "precipitation")["hits"]
             assert hits and all(
                 reader.evidence("sky", sources, h["event_id"], h["revision"])["current"]
@@ -136,7 +139,7 @@ def exercise(root: Path, endpoint: str, model: Path):
             event, rev, {**messages[0], "text": "The updated question is about condensation."}
         )
         writer.withdraw(*identify(messages[-1]))
-        assert "incomplete" in writer.search("sky", sources, "dome")["ranking"]
+        assert writer.search("sky", sources, "dome")["projection"]["lagging"]
         assert qdrant.build(writer, model, "sky", sources)["indexed"] == 1
         dense = qdrant.rank(writer, model, "sky", sources, "雨水")
         assert dense and not any(
@@ -148,10 +151,21 @@ def exercise(root: Path, endpoint: str, model: Path):
     )
     assert not history.project_archive(archive, model, endpoint, "sky", ["planner"])["remaining"]
     found = history.search(
-        archive, "sky", ["planner"], "precipitation", mode="deep", model_dir=model, qdrant=endpoint
+        archive,
+        "sky",
+        ["planner"],
+        "precipitation",
+        thread="early-design",
+        role="assistant",
+        mode="deep",
+        model_dir=model,
+        qdrant=endpoint,
     )
     assert found["ranking"] == "fts5+qdrant-rrf" and found["hits"], found["ranking"]
-    assert all("provenance" in hit and hit["thread"] == "early-design" for hit in found["hits"])
+    assert all(
+        "provenance" in hit and hit["role"] == "assistant" and hit["thread"] == "early-design"
+        for hit in found["hits"]
+    )
     print("Verified independently indexed archive and provenance")
     asyncio.run(agent_check(db, archive, model, endpoint))
 

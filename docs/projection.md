@@ -17,12 +17,13 @@ Run that command until `remaining` reaches zero. Each call reports `indexed`,
 `current`, `missing`, and `remaining`. `batch` limits the work in one call, so
 a scheduled job can keep memory and write latency predictable. The projection
 has no fixed 500-event scan ceiling. The SQLite file still grows with the
-number of indexed messages, and dense ranking streams every scoped vector per query. Only the best 50 candidates need their text loaded. Above 500 current rows, look for `fts5+projected-rrf`. Smaller scopes use the on-demand model. [Run a worker](operations.md#index-as-records-arrive) for ongoing capture. For very large collections, shard projects or move to
+number of indexed messages, and dense ranking streams every scoped vector per query. Only the best 50 candidates need their text loaded. Above 500 current rows, look for `fts5+projected-rrf`. Scopes above 4 MiB of text also use the projection. Smaller scopes use the on-demand model. A build processes at most 4 MiB of input text per batch. [Run a worker](operations.md#index-as-records-arrive) for ongoing capture. For very large collections, shard projects or move to
 a dedicated vector service after measuring this local design.
 
 The projection is an optimization. Every dense read joins `heads` and
-`revisions` and requires a complete current projection for the requested
-project and sources. A correction changes the revision, and a withdrawal marks
+`revisions` and uses only indexed, current heads in scope. While a backlog
+exists, the unindexed messages can still match by keyword. Check
+`projection.lagging` and `projection.pending_backlog`. A correction changes the revision, and a withdrawal marks
 the head hidden. Either event makes the old vector unusable immediately. A
 projection writer encodes outside its write transaction, then inserts only if
 the candidate is still the current non-withdrawn head. A concurrent correction

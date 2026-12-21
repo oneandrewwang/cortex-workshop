@@ -14,12 +14,13 @@ from datetime import datetime, timezone
 from pathlib import PurePosixPath
 from typing import Any
 
+from .records import MAX_TEXT_BYTES
+
 FORMATS = ("chatgpt", "muse", "jsonl")
 MAX_INPUT_BYTES = 16 * 1024 * 1024
 MAX_MEMBER_BYTES = 8 * 1024 * 1024
 MAX_TOTAL_MEMBER_BYTES = 16 * 1024 * 1024
 MAX_ROWS = 10_000
-MAX_TEXT_BYTES = 8_192
 
 
 def _unique(pairs: list[tuple[Any, Any]]) -> dict[Any, Any]:

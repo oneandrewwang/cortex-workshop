@@ -39,6 +39,12 @@ def parse_args():
         "--selected-thread", help="enable tools restricted to this thread and one source"
     )
     web = reader("web", "run a read-only search UI on loopback")
+    web.add_argument(
+        "--grant",
+        action="append",
+        default=[],
+        help="issue a temporary name:operation:source,source client key",
+    )
     web.add_argument("--port", type=int, default=8765)
     search = reader("search", "rank matching events")
     search.add_argument("query")
@@ -48,6 +54,8 @@ def parse_args():
     context.add_argument("--version", type=int, choices=[1, 2], default=1)
     context.add_argument("--budget", type=int, default=2400, help="UTF-8 bytes")
     evidence = reader("evidence", "read an exact revision")
+    evidence.add_argument("--offset", type=int)
+    evidence.add_argument("--limit", type=int)
     ingest = commands.add_parser(
         "ingest", help="load reviewed JSONL, creating the database if needed"
     )
@@ -145,13 +153,28 @@ def run(args):
                 return handoff(store, project, sources, args.query, args.budget)
             return store.context(project, sources, args.query, args.budget)
         if command == "evidence":
-            return store.evidence(project, sources, args.event_id, args.revision)
+            from .retrieval import page
+
+            return page(
+                store.evidence(project, sources, args.event_id, args.revision),
+                args.offset,
+                args.limit,
+            )
 
     # Close the startup check before starting the long-lived process.
     if command == "web":
         from .search_server import run_web
 
-        run_web(args.db, project, sources, args.model_dir, args.qdrant, args.archive, args.port)
+        run_web(
+            args.db,
+            project,
+            sources,
+            args.model_dir,
+            args.qdrant,
+            args.archive,
+            args.port,
+            args.grant,
+        )
     else:
         from .mcp_server import serve
 

@@ -1,12 +1,13 @@
 """Optional, one-way delivery of newly captured events via an SSH forced command."""
 
 import json
+import os
 import subprocess
 
 from .capture import SENSITIVE, feed, now
 from .records import _unique, encode, identify, slug
 
-MAX_PACKET = 65536
+MAX_PACKET = 26 * 1024 * 1024  # Includes escaped JSON and its envelope.
 
 
 def receive(store, project, source, stream):
@@ -65,7 +66,24 @@ def send(alias, packet):
 
 def deliver(store, project, source, limit=50):
     """Send a bounded batch. Failed sends stay queued until the next invocation."""
-    if not 1 <= limit <= 500:
+    import fcntl
+
+    # Never hold a SQLite transaction across an SSH call. The OS releases
+    # this advisory lock when the descriptor closes, even after a crash.
+    filename = store.db.execute("PRAGMA database_list").fetchone()[2]
+    fd = os.open(filename + ".delivery.lock", os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+    try:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as exc:
+            raise ValueError("delivery already in progress") from exc
+        return _deliver(store, project, source, limit)
+    finally:
+        os.close(fd)
+
+
+def _deliver(store, project, source, limit):
+    if type(limit) is not int or not 1 <= limit <= 500:
         raise ValueError("invalid batch size")
     alias = feed(store.db, project, source)["destination"]
     if not alias:

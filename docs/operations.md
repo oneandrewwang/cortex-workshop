@@ -136,7 +136,7 @@ Install the resulting local recipe in the intended workspace, then send a harmle
 "$PY" -m cortex --db "$DB" maintain --project sky --source laptop --deliver --interval 300
 ```
 
-A sender stores only the pending reference alongside the local message. The worker reads the current evidence just before sending. Missing, superseded or withdrawn items are cancelled. A lost acknowledgment leaves the item queued. The receiver recognizes exact replays. Delivery can be retried after an outage. Read [relay.py](../cortex/relay.py) for the protocol.
+On macOS and Linux a worker takes an exclusive advisory lock on the database’s `.delivery.lock` sidecar. An overlapping delivery exits with a retryable failure. The operating system releases the lock on exit and the empty file can stay in place. A sender stores only the pending reference alongside the local message. The worker reads the current evidence just before sending. Missing, superseded or withdrawn items are cancelled. A lost acknowledgment leaves the item queued. The receiver recognizes exact replays. Delivery can be retried after an outage. Read [relay.py](../cortex/relay.py) for the protocol.
 
 **Important limit** — This is one-way delivery of new events. A withdrawal can race a send. Later edits, withdrawals and claims do not propagate automatically. Pause the sender before corrections, check both stores and update each copy independently. To roll back, stop the worker, remove the dedicated SSH authorization and disconnect the source's client hook. Review pending rows and retained copies before resuming or restoring.
 

@@ -39,7 +39,23 @@ class SearchServerTests(unittest.TestCase):
             format_name="records",
         )
         self.key = secrets.token_urlsafe()
-        self.server = make_server(self.db, "sky", ["planner"], archive=self.archive, key=self.key)
+        self.server = make_server(
+            self.db,
+            "sky",
+            ["planner"],
+            archive=self.archive,
+            key=self.key,
+            grants=[
+                "assistant:read:planner",
+                "library:history:planner",
+                "screen:browse:planner",
+                "ops:monitor:planner",
+            ],
+        )
+        self.clients = {
+            grant.name: {"Authorization": "Bearer " + token}
+            for token, grant in self.server.issued.items()
+        }
         thread = threading.Thread(
             target=self.server.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True
         )
@@ -101,6 +117,23 @@ class SearchServerTests(unittest.TestCase):
             archive.withdraw(**request)
         self.call("/api/thread", {**request, "history": True}, 404)
 
+    def test_thread_text_is_bounded_and_paged_by_exact_revision(self):
+        message = {**self.messages[0], "thread": "long", "text": "星" * 18000}
+        with Store(self.db) as s:
+            s.ingest([message])
+        event, revision = identify(message)
+        request = dict(event_id=event, revision=revision)
+        first = self.call("/api/thread", request)["messages"][0]
+        self.assertEqual(first["next_offset"], 8192)
+        second = self.call("/api/thread", dict(request, passage=dict(request, offset=8192)))[
+            "messages"
+        ][0]
+        self.assertEqual(second["text"], "星" * 8192)
+        self.assertEqual(second["previous_offset"], 0)
+        self.call(
+            "/api/thread", dict(request, passage=dict(request, revision="stale", offset=0)), 404
+        )
+
     def test_paging_exact_anchor_and_stale_revision(self):
         def request(row):
             event, revision = identify(row)
@@ -118,3 +151,50 @@ class SearchServerTests(unittest.TestCase):
         with Store(self.db) as writer:
             writer.revise(*identify(self.tail[-1]), {**self.tail[-1], "text": "Corrected"})
         self.call("/api/thread", anchor, 404)
+
+    def test_independent_grants_cannot_widen_access(self):
+        assistant = self.clients["assistant"]
+        args = {"query": "rain"}
+        self.assertEqual(self.call("/v1/status", {}, **assistant)["history"], False)
+        hit = self.call("/v1/search", args, **assistant)["hits"][0]
+        citation = {k: hit[k] for k in ("event_id", "revision")}
+        self.assertEqual(self.call("/v1/evidence", citation, **assistant)["text"], hit["text"])
+        self.call("/v1/search", dict(args, source="builder"), 403, **assistant)
+        self.call("/v1/search", dict(args, project="garden"), 400, **assistant)
+        self.call("/v1/history", dict(args, history=True), 403, **assistant)
+        self.call("/api/thread", citation, 403, **assistant)
+        self.assertIn("coverage", self.call("/v1/context", dict(args, version=2), **assistant))
+        archive = self.clients["library"]
+        self.call("/v1/history", args, 403, **archive)
+        self.call("/v1/search", args, 403, **archive)
+        old = self.call("/v1/history", dict(args, history=True), **archive)["hits"][0]
+        old_ids = {k: old[k] for k in ("event_id", "revision")}
+        exact = self.call("/v1/history/evidence", dict(old_ids, history=True), **archive)
+        self.assertEqual(exact["provenance"], old["provenance"])
+        screen = self.clients["screen"]
+        self.assertFalse(self.call("/api/status", {}, **screen)["monitor"])
+        self.assertTrue(self.call("/api/search", args, **screen)["hits"])
+        self.call("/api/search", dict(args, history=True), 403, **screen)
+        self.call("/api/thread", dict(old_ids, history=True), 403, **screen)
+        self.call("/api/monitor", {}, 403, **screen)
+        ops = self.clients["ops"]
+        self.call("/v1/search", args, 403, **ops)
+        self.assertIn("status", self.call("/v1/monitor", {}, **ops))
+
+    def test_client_restricted_inside_broader_owner_scope(self):
+        from cortex import access
+
+        grants = access.issue("sky", ["planner", "builder"], ["bot:read:planner"])
+        grant = next(iter(grants.values()))
+        self.assertEqual(access.authorize(grant, "/v1/search", {"query": "rain"}), ["planner"])
+        with self.assertRaises(PermissionError):
+            access.authorize(grant, "/v1/search", {"source": "builder"})
+        for specs in (
+            ["bot:read:other"],
+            ["owner:read:planner"],
+            ["bot:read:planner"] * 2,
+            ["bot:history:planner"],
+            ["bot:write:planner"],
+        ):
+            with self.assertRaises(ValueError):
+                access.issue("sky", ["planner"], specs)

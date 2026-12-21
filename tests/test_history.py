@@ -69,6 +69,7 @@ class HistoryTests(unittest.TestCase):
                 [changed],
                 input_bytes=b"changed",
                 source_location="changed-jsonl",
+                replace_revision=self.revision,
                 format_name="records",
             )
         old = evidence(self.archive, "sky", ["planner"], self.event, self.revision)
@@ -107,6 +108,59 @@ class HistoryTests(unittest.TestCase):
             pass
         with self.assertRaisesRegex(ValueError, "current Cortex database"):
             Archive(current)
+
+    def test_personal_queries_are_withheld_before_opening_an_archive(self):
+        for mode, query in (
+            ("personal", "rain"),
+            ("auto", "What did I say about rain?"),
+            ("deep", "Who am I?"),
+        ):
+            result = search(self.root / "missing.db", "sky", ["planner"], query, mode=mode)
+            self.assertEqual(result["status"], "withheld")
+            self.assertFalse(result["hits"])
+
+    def test_correction_requires_current_hash_and_removes_stale_fts(self):
+        changed = record("decision", "Only the updated shutter remains.")
+        self.input.write_text(json.dumps(changed))
+
+        def replace(expected):
+            return import_file(
+                self.archive,
+                self.input,
+                project="sky",
+                source="planner",
+                format_name="records",
+                replace_revision=expected,
+            )
+
+        for expected in (None, "0" * 64):
+            with self.assertRaises(ValueError):
+                replace(expected)
+        self.assertEqual(replace(self.revision)["added"], 1)
+        with Archive(self.archive, readonly=True) as a:
+            self.assertEqual(
+                a.db.execute(
+                    "SELECT count(*) FROM archive_words WHERE archive_words MATCH 'rain'"
+                ).fetchone()[0],
+                0,
+            )
+            self.assertEqual(a.db.execute("SELECT count(*) FROM archive_inputs").fetchone()[0], 2)
+        self.assertFalse(
+            evidence(self.archive, "sky", ["planner"], self.event, self.revision)["current"]
+        )
+
+    def test_long_history_match_keeps_the_quote_offset_and_provenance(self):
+        text = "星空 🛰 " * 5000 + "spectrograph endpoint"
+        self.input.write_bytes(json.dumps(record("log", text), ensure_ascii=False).encode())
+        import_file(
+            self.archive, self.input, project="sky", source="planner", format_name="records"
+        )
+        result = search(self.archive, "sky", ["planner"], "spectrograph", budget=1600)
+        hit = result["hits"][0]
+        self.assertIn("spectrograph", hit["text"])
+        self.assertEqual(text[hit["text_offset"] :], hit["text"])
+        self.assertEqual(hit["text_total"], len(text))
+        self.assertEqual(hit["provenance"]["line"], 1)
 
     def test_read_only_archive_never_creates(self) -> None:
         missing = self.root / "missing-history.sqlite3"

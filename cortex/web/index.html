@@ -73,6 +73,7 @@
                   name="query"
                   type="search"
                   autocomplete="off"
+                  spellcheck="false"
                   placeholder="What are you looking for?"
                   required
                 /><kbd>⌘ K</kbd
@@ -145,7 +146,8 @@
               <h2 id="reader-heading">Conversation</h2>
               <p id="reader-meta" class="reader-meta"></p>
               <div class="reader-actions">
-                <button id="copy-citation" class="quiet-button" type="button">Copy citation</button
+                <button id="copy-citation" class="quiet-button" type="button" disabled>
+                  Copy citation</button
                 ><span id="copy-feedback" role="status"></span>
               </div>
               <div id="reader-messages" class="reader-messages"></div>

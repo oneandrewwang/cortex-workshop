@@ -18,7 +18,7 @@ Open [records.py](../cortex/records.py). A line in a reviewed export contains ex
 | `at` | Original UTC timestamp, second precision | `2025-04-03T09:02:00Z` |
 | `text` | Reviewed visible message | `Use the rain sensor.` |
 
-The first four fields use lowercase letters, digits, underscores and hyphens, start with a letter or digit, and fit in 64 characters. Each message holds at most 8,192 UTF-8 bytes. Each import accepts up to 1,000 lines and 4 MiB. Split larger exports before review. Unknown fields, duplicate JSON keys and conflicting versions within one batch fail validation.
+The first four fields use lowercase letters, digits, underscores and hyphens, start with a letter or digit, and fit in 64 characters. Each message holds at most 4 MiB of UTF-8. Each reviewed record import accepts up to 1,000 lines and 16 MiB. Split larger exports before review. Unknown fields, duplicate JSON keys and conflicting versions within one batch fail validation.
 
 ```python
 from cortex.records import identify, read_batch
@@ -69,7 +69,7 @@ Use a **new key** for a new event, such as a test completing tomorrow. Use **rev
 
 Read [retrieval.py](../cortex/retrieval.py) beside `Store.search`. I turn a short question into quoted Unicode words joined with OR. SQL parameters carry the values. [SQLite FTS5](https://www.sqlite.org/fts5.html#sorting_by_auxiliary_function_results) ranks the matches. Lower rank values come first. Newer source time and event ID resolve ties.
 
-The scope check runs before the result limit. A count over the matching rows tells us how much we left out. Context starts with up to 50 candidates, fits whole messages and tries later hits if one is too big.
+The scope check runs before the result limit. A count over the matching rows tells us how much we left out. Context starts with up to 50 candidates, keeps whole short messages and tries shorter exact quotes before skipping a hit. For longer passages, use the citation and Unicode character offsets to page through evidence.
 
 ```python
 from cortex.records import encode

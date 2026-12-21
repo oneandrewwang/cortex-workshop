@@ -42,7 +42,7 @@ class Retrieval(unittest.TestCase):
     def test_query_input_is_plain_text(self):
         for q in ['"dome"*', "dome AND (", "text:dome", "NEAR(dome)", "dome + "]:
             self.assertTrue(self.store.search("sky", self.sources, q)["hits"])
-        for q in ["*", "", "z" * 513, " ".join(str(i) for i in range(25))]:
+        for q in ["*", "", "z" * 513, " ".join(str(i) for i in range(97))]:
             with self.assertRaises(ValueError):
                 self.store.search("sky", self.sources, q)
 
@@ -62,6 +62,25 @@ class Retrieval(unittest.TestCase):
             result = reader.search("sky", self.sources, "dome")
         self.assertIn("unavailable", result["ranking"])
         self.assertEqual(result["hits"], baseline["hits"])
+
+    @patch("cortex.hybrid.nearest")
+    def test_local_fusion_limits_passages_after_ranking(self, nearest):
+        # A local embedding sees the entire document. The caller gets only
+        # the relevant excerpt, with enough information to ask for more.
+        text = "星 " * 12000 + "constellation"
+        record = {**self.records[0], "text": text, "key": "long-note"}
+        self.store.ingest([record])
+        event, revision = identify(record)
+        nearest.return_value = [event]
+        with Store(self.path, readonly=True, model_dir=self.folder) as reader:
+            result = reader.search("sky", self.sources, "constellation")
+            self.assertEqual(result["ranking"], "fts5+local-rrf")
+            hit = result["hits"][0]
+            self.assertEqual(hit["revision"], revision)
+            self.assertEqual(len(hit["text"]), 1200)
+            self.assertEqual(hit["text_total"], len(text))
+            self.assertEqual(text[hit["text_offset"] :], hit["text"])
+            self.assertTrue(hit["text"].endswith("constellation"))
 
     def test_rank_agreement_and_stable_ties(self):
         self.assertEqual(fuse(["a", "b"], ["c", "b"]), ["b", "a", "c"])

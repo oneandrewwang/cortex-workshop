@@ -398,6 +398,9 @@ select {
   color: var(--muted);
   margin: 14px 0 0;
 }
+.result-meta.refining {
+  color: var(--pine);
+}
 .results {
   margin-top: 20px;
 }
@@ -417,6 +420,9 @@ select {
 .result.selected {
   background: var(--card);
   border-color: var(--line);
+}
+.result.stale {
+  opacity: 0.6;
 }
 .result-top,
 .result-bottom {
@@ -483,6 +489,10 @@ mark {
 .state-box p {
   line-height: 1.5;
 }
+.state-action {
+  margin-top: 12px;
+  font-size: 0.84rem;
+}
 .reader {
   background: var(--card);
   border: 1px solid var(--line);
@@ -539,14 +549,41 @@ mark {
 .message-head {
   display: flex;
   justify-content: space-between;
+  align-items: center;
   gap: 12px;
   color: var(--muted);
   font-size: 0.73rem;
   margin-bottom: 13px;
 }
+.message-role {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
 .message-head strong {
   color: var(--pine);
   text-transform: capitalize;
+}
+.message-badge {
+  display: inline-block;
+  border: 1px solid var(--line);
+  border-radius: 3px;
+  padding: 1px 6px;
+  font-size: 0.65rem;
+  font-weight: 650;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--muted);
+  background: var(--paper);
+}
+.message-badge-superseded {
+  color: #977332;
+  border-color: #dec99d;
+}
+.message-badge-withdrawn {
+  color: #a04539;
+  border-color: #dfb7b1;
 }
 .message-text {
   white-space: pre-wrap;
@@ -719,3 +756,13 @@ dialog::backdrop {
     transition: none !important;
   }
 }
+
+.passage-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.6rem;
+  margin-top: 0.8rem;
+  font-size: 0.85rem;
+}
+.passage-controls button { padding: 0.35rem 0.6rem; }

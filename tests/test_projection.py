@@ -51,7 +51,7 @@ class ProjectionTests(unittest.TestCase):
         with Store(self.db) as store:
             store.ingest([item(number) for number in range(count)])
 
-    def test_large_scope_uses_projection_and_degrades_on_new_data(self):
+    def test_large_scope_uses_projection_and_reports_lag_on_new_data(self):
         self.seed(501)
         with Store(self.db, model_dir=MODEL) as store:
             sources = ["planner", "builder"]
@@ -61,7 +61,9 @@ class ProjectionTests(unittest.TestCase):
             self.assertEqual(result["omitted"], 496)
             self.assertEqual(len(result["hits"]), 5)
             store.ingest([item(501)])
-            self.assertIn("unavailable", store.search("sky", sources, "dome")["ranking"])
+            result = store.search("sky", sources, "dome")
+            self.assertEqual(result["ranking"], "fts5+projected-rrf")
+            self.assertEqual(result["projection"]["pending_backlog"], 1)
 
     def test_build_is_bounded_and_reports_remaining_work(self) -> None:
         self.seed(6)

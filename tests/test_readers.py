@@ -198,6 +198,29 @@ class ReaderToolsTests(unittest.TestCase):
         finally:
             self.stop(proc)
 
+    def test_current_fallback_is_opt_in_and_never_drops_filters(self):
+        with Store(self.db) as store:
+            store.ingest(
+                [
+                    row("planner", "new", "Starlight aperture"),
+                    row("muse", "new", "Starlight forbidden"),
+                ]
+            )
+        proc, _, call = self.start(["planner", "muse"])
+        try:
+            args = dict(include_history=True, source="planner", query="starlight")
+            self.assertEqual(call(2, "cortex_history", args)["hits"], [])
+            args["fallback_current"] = True
+            result = call(3, "cortex_history", args)
+            self.assertEqual(result["origin"], "current")
+            self.assertEqual([hit["source"] for hit in result["hits"]], ["planner"])
+            self.assertEqual(call(4, "cortex_history", dict(args, role="assistant"))["hits"], [])
+            self.assertEqual(
+                call(5, "cortex_history", dict(args, mode="personal"))["status"], "withheld"
+            )
+        finally:
+            self.stop(proc)
+
     def test_selected_tools_are_single_source_and_thread_bound(self) -> None:
         with Store(self.db) as store:
             store.ingest(
@@ -212,6 +235,12 @@ class ReaderToolsTests(unittest.TestCase):
                         "at": f"2025-01-02T00:{index:02d}:00Z",
                     }
                     for index in range(60)
+                ]
+            )
+            store.ingest(
+                [
+                    row("planner", "adjacent", "Close the shutter"),
+                    row("muse", "adjacent", "Other source"),
                 ]
             )
         proc, send, call = self.start(["planner"], selected_thread="dome")
@@ -241,6 +270,12 @@ class ReaderToolsTests(unittest.TestCase):
                 )["text_total"],
                 len(self.planner["text"]),
             )
+            close = call(
+                5,
+                "cortex_selected_evidence",
+                {"event_id": self.event_id, "revision": self.revision, "nearby": 2},
+            )
+            self.assertEqual([item["text"] for item in close["nearby"]], ["Close the shutter"])
         finally:
             self.stop(proc)
 
@@ -249,6 +284,23 @@ class ReaderToolsTests(unittest.TestCase):
             from cortex.mcp_server import create_server
 
             create_server(self.db, "sky", ["planner", "muse"], selected_thread="dome")
+
+
+class DeadlineTests(unittest.IsolatedAsyncioTestCase):
+    async def test_deadline_does_not_reopen_slot_while_worker_is_running(self):
+        import threading
+
+        from cortex.mcp_server import _archive_read
+
+        slots = threading.BoundedSemaphore(1)
+        release = threading.Event()
+        try:
+            with self.assertRaisesRegex(RuntimeError, "timed out"):
+                await _archive_read(slots, release.wait, 3, deadline=0.01)
+            with self.assertRaisesRegex(RuntimeError, "busy"):
+                await _archive_read(slots, lambda: None)
+        finally:
+            release.set()
 
 
 if __name__ == "__main__":
