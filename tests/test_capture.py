@@ -191,6 +191,46 @@ class CaptureTests(unittest.TestCase):
             self.assertEqual(attempts[0], attempts[1])
             self.assertEqual(remote.status("sky", ["edge"])["sources"][0]["current"], 1)
 
+    def test_inspect_and_cancel_only_an_exact_stalled_head(self):
+        capture.enroll(self.store, "sky", "edge", "generic", START, "skybox")
+        turns = [turn("first", "earliest"), turn("second", "later")]
+        capture.capture(self.store, "sky", "edge", "generic", turns)
+        cmd = [
+            sys.executable,
+            "-m",
+            "cortex",
+            "--db",
+            str(self.db),
+            "deliver",
+            "--project",
+            "sky",
+            "--source",
+            "edge",
+        ]
+        with patch("cortex.relay.send", side_effect=ValueError):
+            with self.assertRaises(ValueError):
+                relay.deliver(self.store, "sky", "edge")
+        row = json.loads(subprocess.check_output([*cmd, "--inspect"]))["pending_head"]
+        self.assertEqual(set(row), {"event_id", "revision", "received"})
+        exact = (row["event_id"], row["revision"])
+        with patch("cortex.relay.send") as send:
+            with self.assertRaises(ValueError):
+                relay.deliver(self.store, "sky", "edge", cancel_head=(exact[0], "wrong"))
+            self.assertEqual(relay.head(self.store, "sky", "edge"), row)
+            result = subprocess.check_output([*cmd, "--cancel-head", *exact])
+            self.assertEqual(json.loads(result), {"cancelled": 1, "acknowledged": 0})
+            with self.assertRaises(ValueError):
+                relay.deliver(self.store, "sky", "edge", cancel_head=exact)
+            send.assert_not_called()
+        self.assertTrue(self.store.evidence("sky", ["edge"], *exact)["current"])
+        following = relay.head(self.store, "sky", "edge")
+        self.assertNotEqual(following["event_id"], exact[0])
+        with patch(
+            "cortex.relay.send", return_value={k: following[k] for k in ("event_id", "revision")}
+        ):
+            self.assertEqual(relay.deliver(self.store, "sky", "edge")["acknowledged"], 1)
+        self.assertIsNone(relay.head(self.store, "sky", "edge"))
+
     def test_queued_item_withdrawn_before_delivery_is_never_transmitted(self):
         capture.enroll(self.store, "sky", "edge", "generic", START, "skybox")
         capture.capture(self.store, "sky", "edge", "generic", [turn("a", "withdrawn note")])

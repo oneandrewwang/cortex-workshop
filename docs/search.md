@@ -30,6 +30,18 @@ search both fixture databases, opens each exact transcript and checks health.
 It stops its own server on exit. This tests the HTTP interface. To check your
 own database or visible layout, use the interactive exercise above.
 
+## Run a real browser check
+
+On a test host with the [Playwright Firefox prerequisites](https://playwright.dev/python/docs/ci), the following optional exercise downloads the automation browser and launches Firefox headlessly. It uses a new profile, synthetic data and disposable keys. It leaves your everyday browser profile alone.
+
+```sh
+uv sync --locked --all-extras --group browser --python 3.12
+.venv/bin/python -m playwright install firefox
+.venv/bin/python -m examples.browser_lab
+```
+
+The [browser lab](../examples/browser_lab.py) checks 1280 and 375 pixel widths. It tests a restricted reader and the owner, long passages, Unicode highlights, a stale citation after withdrawal, health, history and locking. The reader listens on IPv4 loopback. For a remote host, use the [matching-port SSH tunnel](full-stack.md#optional-droplet-access).
+
 ## Trace a click in the code
 
 [The browser client](../cortex/web/app.js) posts JSON to [the reader](../cortex/search_server.py). Inputs and quotes are data. All transcript text enters the page as text nodes with no interpolated HTML, no telemetry and no browser persistence for keys or queries. The server permits five static paths, authenticates every data request and responds with no-store headers. The client refuses to send an access key over plain HTTP on non-local hosts, aborts in-flight requests on lock or scope changes via `AbortController`, and drops stale responses. The temporary key stays in page memory. Protect terminal scrollback and avoid saving the key in a browser password manager.

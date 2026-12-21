@@ -106,11 +106,25 @@ Use a fresh label and a new file. Review `plutil -lint "$PLIST"` before `launchc
 2. Choose a separate SSH key for delivery. Configure the receiver with a [restricted forced command](https://man.openbsd.org/sshd.8#AUTHORIZED_KEYS_FILE_FORMAT). The receiver pins project, source and database. Authenticate the server host key independently on the client. Disable forwarding. Never put a private key in Git.
 3. On the sender, configure a dedicated SSH alias such as `sky-writer` for this key and host. Enroll the source with forwarding explicitly enabled. Use a fresh source if the original one is local-only.
 
-On the receiver, from the checkout, run this as the regular user.
+Use a dedicated entry in your local SSH configuration. Replace the example address and key path. Verify the host key independently before the first transfer. Check `ssh -G sky-writer` locally. If other matching blocks supply additional identity files, use a separate configuration so only the restricted key is offered.
+
+```sshconfig
+Host sky-writer
+    HostName DROPLET_IP
+    User learner
+    IdentityFile ~/.ssh/sky-writer
+    IdentitiesOnly yes
+    IdentityAgent none
+    BatchMode yes
+    ForwardAgent no
+    StrictHostKeyChecking yes
+```
+
+On the receiver, from the checkout, run this as the regular user. Use a fresh directory with mode 0700. If a directory already exists, verify its ownership and permissions or choose another path in **both** the enrollment and forced command. A restrictive umask cannot repair an existing directory.
 
 ```sh
 umask 077
-mkdir -p "$HOME/cortex-lab-data"
+mkdir -m 700 "$HOME/cortex-lab-data"
 .venv/bin/python -m cortex --db "$HOME/cortex-lab-data/brain.db" \
   enroll --project sky --source laptop --adapter receiver
 ```
@@ -139,6 +153,18 @@ Install the resulting local recipe in the intended workspace, then send a harmle
 On macOS and Linux a worker takes an exclusive advisory lock on the database’s `.delivery.lock` sidecar. An overlapping delivery exits with a retryable failure. The operating system releases the lock on exit and the empty file can stay in place. A sender stores only the pending reference alongside the local message. The worker reads the current evidence just before sending. Missing, superseded or withdrawn items are cancelled. A lost acknowledgment leaves the item queued. The receiver recognizes exact replays. Delivery can be retried after an outage. Read [relay.py](../cortex/relay.py) for the protocol.
 
 **Important limit** — This is one-way delivery of new events. A withdrawal can race a send. Later edits, withdrawals and claims do not propagate automatically. Pause the sender before corrections, check both stores and update each copy independently. To roll back, stop the worker, remove the dedicated SSH authorization and disconnect the source's client hook. Review pending rows and retained copies before resuming or restoring.
+
+### Resolve a blocked transfer
+
+The worker stops at the first failure. This preserves order when SSH fails or an acknowledgment gets lost. A permanently rejected item can also keep newer ones waiting. Pause the worker and check the oldest reference without sending data.
+
+```sh
+"$PY" -m cortex --db "$DB" deliver --project sky --source laptop --inspect
+```
+
+A null `pending_head` means the queue is empty. Otherwise compare the event ID and revision with the receiver. Check host key, forced command, source name, receiver enrollment time, clock skew and both privacy policies. If the problem is temporary, fix it and retry with `--limit 1`. Never relax the receiver policy to force a record through.
+
+If you intentionally want to skip this specific transfer, preserve a backup and use `--cancel-head EVENT_ID REVISION` in place of `--inspect` with the two exact values you reviewed. This only cancels that pending send. It leaves local evidence and any remote copy intact. It fails if the first item changed. Inspect again and test the next delivery before restarting the worker.
 
 ## Recover without losing privacy state
 

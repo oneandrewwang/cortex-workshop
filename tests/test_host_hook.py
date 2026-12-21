@@ -47,6 +47,7 @@ class HostTests(unittest.TestCase):
         state = monitor.report(self.store, "sky", ["claude"])
         self.assertEqual(state["status"], "critical")
         self.assertIn("hook_paused", state["sources"][0]["issues"])
+        self.assertTrue(capture.health(self.store, "sky", ["claude"])["feeds"][0]["hook_paused"])
         self.assertEqual(host_hook.marker(self.db, "sky", "claude").read_bytes(), b"1")
         self.assertFalse(self.store.search("sky", ["claude"], "never")["hits"])
         self.assertEqual(self.send("claude", rearm=True), "")

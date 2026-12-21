@@ -409,6 +409,9 @@ def capture(store, project, source, adapter, items, file_digest=None, name_hash=
 
 
 def health(store, project, sources):
+    from .host_hook import paused
+
+    database = store.db.execute("PRAGMA database_list").fetchone()[2]
     rows = []
     for source in sources:
         policy = feed(store.db, project, source)
@@ -437,5 +440,9 @@ def health(store, project, sources):
             ("files", "SELECT count(*) FROM files WHERE project=? AND source=?"),
         ):
             row[name] = store.db.execute(sql, (project, source)).fetchone()[0]
+        if database and paused(database, project, source):
+            row["hook_paused"] = True
+        if row["adapter"] == "antigravity" and row["held_threads"]:
+            row["prompt_only"] = "Holds require /cortex resume in the same thread"
         rows.append(row)
     return {"project": project, "feeds": rows, "coverage": "observed deliveries only"}

@@ -27,6 +27,7 @@ This uses a disposable database, synthetic inputs and real local processes. It m
 | --- | --- | --- |
 | Codex or Claude Code prompt and stop events | [Project hook recipes](hooks.md) | Only participating surfaces that actually run the hooks |
 | Gemini CLI or Cursor visible callbacks | [Before and after hooks](hooks.md) | Hidden thoughts and tool calls excluded |
+| A new T3 Code turn that you launch yourself | [Live T3 example](#try-a-real-t3-code-turn) | Captures just that command's visible prompt and reply |
 | Antigravity App | [PreInvocation](hooks.md) | Prompt only. For replies use the SDK below or an [operator-provided response stream](delta.md) |
 | OpenClaw direct messages | [One explicit channel, account and conversation](openclaw.md) | Successful outbound events and eligible inbound events with IDs |
 | A custom app, agent runner or bot | [Generic callback](#5-connect-a-custom-agent) | You control which visible messages are passed in |
@@ -73,6 +74,8 @@ Each adapter sees only what its host delivers. Try disposable markers first, inc
 | `/cortex resume` alone | Release the thread hold without saving the command |
 | Unknown leading `/cortex` command | Start a persistent hold |
 
+A prompt blocked by the credential, email or home-path filter also suppresses the next assistant reply. With a prompt-only hook, **even an automatic filter can leave the thread held**. Check `held_threads` in health and use `/cortex resume` in that same thread when ready. For callbacks without stable IDs, an exact repeat of previously suppressed text can stay suppressed after resume. Use a new marker to verify recovery.
+
 These controls assume ordered, complete callbacks. A client may intercept slash commands, deliver partial answers or omit a stop. A prompt-only adapter cannot close a one-turn hold on its own. It stays held until an explicit `/cortex resume` reaches that same thread. A failed recipe may also [pause the whole source](hooks.md#recover-a-paused-hook). When in doubt **disable the hook in the client before entering sensitive information**. Stop any watcher, disable any scheduled delivery job and check the source with another canary. A hold affects this source and thread only. It cannot change what the provider, other hooks or earlier backups retain.
 
 The collector also suppresses some recognizable credential strings, email addresses and home paths. Names, proprietary text and arbitrary secrets can still pass through. Automatic capture stores visible text without manual review. Use only approved conversations. SQLite stores linkable fingerprints for deduplication, including suppressed events. Read [the privacy boundaries](../SECURITY.md).
@@ -84,6 +87,8 @@ Choose a source and enroll the `generic` adapter once. Run the writer on the hos
 ```sh
 "$PY" -m cortex --db "$DB" enroll --project sky --source simulator --adapter generic
 ```
+
+Set `root` to your actual checkout, with the environment at `.venv/bin/python`. If you set `UV_PROJECT_ENVIRONMENT` elsewhere, prepare a checkout-local environment for this launcher. Set `db` to the absolute path used for enrollment.
 
 This function fits inside a trusted application's message-completed callback. Supply stable upstream IDs, the original UTC time and **only** a visible message. Pass user messages and completed assistant replies in order. A retry must reuse the original fields.
 
@@ -121,6 +126,18 @@ returns a nonzero status. See [recovery](hooks.md#recover-a-paused-hook)
 before retrying.
 
 The timestamp looks like `2025-04-04T12:00:00Z`. Events older than enrollment are suppressed by default. Missing upstream IDs call for a stable host-assigned identifier before dispatch. Skip attachments, tool payloads, hidden reasoning and other users. Handle failures in the host without logging message bodies. Use an ordered retry queue if loss is unacceptable.
+
+### Try a real T3 Code turn
+
+**Optional.** This example sends one fixed fictional request to the provider you choose and creates a new thread. It can use billable model capacity. Use T3 Code with an already connected provider, an empty registered lab folder and no native memory hooks in that project. Do not use your regular workspace. Check that `t3 thread start --help` includes `--wait` and `--json`. Set `LAB`, `PROVIDER` and `MODEL` locally to the registered folder and your exact provider and model IDs.
+
+```sh
+.venv/bin/python -m examples.t3_lab --project-dir "$LAB" --provider "$PROVIDER" --model "$MODEL"
+```
+
+Look for `Verified live T3 prompt, completed reply and exact citations.` The [runner](../examples/t3_lab.py) sends the prompt on stdin and waits for a completed reply. It requires one specific word, verifies search and exact evidence for both roles, then closes the temporary database. The thread remains in T3. On timeout, check that thread before retrying. The provider may have received the request.
+
+This gives a prompt-only integration a way to record a reply for turns your application starts. It does not subscribe to other T3 threads. For ongoing capture, put the two callbacks into your own runner, use a persistent enrolled source and assign unique IDs per conversation and message. Keep the filter for approved visible text. Never feed the CLI's entire JSON output into storage. If you want native project hooks instead, use the [provider check](hooks.md#check-a-t3-code-project) and avoid double enrollment.
 
 ### Antigravity SDK
 

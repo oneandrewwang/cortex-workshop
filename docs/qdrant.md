@@ -8,13 +8,21 @@ Use a **dedicated** service on a trusted single-user machine. Check the port is 
 
 **Compose option.** I use the [included Compose file](../deploy/compose.yaml) with Docker Engine 28 or newer and the Compose plugin. Older Docker releases have [a localhost publishing caveat](https://docs.docker.com/engine/network/port-publishing/). The file publishes only IPv4 loopback HTTP, disables CORS and telemetry and stores data in dedicated named volumes. Avoid shared Docker networks or untrusted containers on this machine.
 
+Before starting, check `lsof -nP -iTCP:6333 -sTCP:LISTEN` on macOS or `ss -ltn 'sport = :6333'` on Linux, substituting your chosen port. If occupied, pick another.
+
 ```sh
+# In a new shell, optionally set a different free host port first.
+# export CORTEX_QDRANT_PORT=16333
+Q="http://127.0.0.1:${CORTEX_QDRANT_PORT:-6333}"
 docker compose -f deploy/compose.yaml config
 docker compose -f deploy/compose.yaml up -d
 docker compose -f deploy/compose.yaml ps
+curl -qfsS --retry 15 --retry-delay 2 --retry-all-errors --max-time 3 "$Q/readyz"
 ```
 
-Check for `127.0.0.1:6333`. Stop with `docker compose -f deploy/compose.yaml stop`. Preserve the volumes for restart.
+Review the resolved Compose ports. Verify that only the chosen IPv4 loopback address is published and wait for a successful readiness response before indexing. Keep the same environment variable in subsequent shells. Pass `--qdrant "$Q"` to each client.
+
+The workshop leaves restart under your control. Stop with `docker compose -f deploy/compose.yaml stop`. Resume with `docker compose -f deploy/compose.yaml start` and repeat the readiness check. If you used `down`, recreate with `up -d` under the same project name. **Avoid `down -v`**. It deletes both named volumes, including snapshots. Keep SQLite backups separately. Changing the published port requires `up -d` to apply the change.
 
 ## Native binary
 
@@ -74,7 +82,7 @@ With `DB` and `MODEL` from the [full walkthrough](full-stack.md), run a small ba
 
 ```sh
 .venv/bin/python -m cortex --db "$DB" --model-dir "$MODEL" \
-  --qdrant http://127.0.0.1:6333 project \
+  --qdrant "$Q" project \
   --project sky --source planner --source builder --batch 2
 ```
 

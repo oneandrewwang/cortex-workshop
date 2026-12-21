@@ -68,14 +68,17 @@ Look for `(384,)`. The [offline encoder](../cortex/e5.py) checks both file hashe
 
 Choose **one** route. The [native instructions](qdrant.md#native-binary) cover macOS and Linux without Docker, including a checksum check and a temporary end-to-end lab. If you use them, keep the native process running for steps 5–7, set `Q` here to its printed HTTP address and skip the Docker block.
 
-For Docker Engine 28+ and Compose, check that port 6333 is free and start the [included local service](qdrant.md#start-the-service).
+For Docker Engine 28+ and Compose, [check or change the port](qdrant.md#start-the-service) first. Set the same endpoint here and in every projection, worker, monitor and reader command.
 
 ```sh
+Q="http://127.0.0.1:${CORTEX_QDRANT_PORT:-6333}"
+docker compose -f deploy/compose.yaml config
 docker compose -f deploy/compose.yaml up -d
 docker compose -f deploy/compose.yaml ps
+curl -qfsS --retry 15 --retry-delay 2 --retry-all-errors --max-time 3 "$Q/readyz"
 ```
 
-Wait for the server to start. I keep question text and transcripts in the Python process and SQLite. Qdrant receives vectors and limited metadata. Treat this index as sensitive. The workshop assumes a trusted machine whose other local processes can access the loopback service.
+Stop if the readiness check fails. After a deliberate stop, run `docker compose -f deploy/compose.yaml start` and repeat the check. I keep question text and transcripts in the Python process and SQLite. Qdrant receives vectors and limited metadata. Treat this index as sensitive. The workshop assumes a trusted machine whose other local processes can access the loopback service.
 
 ## 5. Index each scope independently
 
@@ -130,13 +133,15 @@ For ongoing use run `maintain` without `--once` under a supervisor. Run the moni
 
 ## Optional Droplet access
 
-Follow [the Droplet setup](hosting.md#optional-droplet) first. Use a dedicated host with enough memory for the model, Qdrant and each concurrent reader. Repeat this lab on that host. Start the UI in an interactive SSH terminal. The example assumes port 8765. If you selected another port, substitute it for the rightmost 8765 in the forwarding rule. Forward the reader from a second terminal on your computer.
+Follow [the Droplet setup](hosting.md#optional-droplet) first. Use a dedicated host with enough memory for the model, Qdrant and each concurrent reader. In an interactive SSH terminal, run `cd ~/cortex-workshop` and repeat this lab from step 1, including `uv sync --locked --all-extras --python 3.12`. The initial SSH lesson installs only MCP and uses `~/cortex-data/sky.db`. This lab uses `~/cortex-lab/current.db` plus `history.db`. The relay exercise has its own `~/cortex-lab-data/brain.db`. A reader sees only its configured files.
+
+Start the web reader on the server. Choose a port free on **both** machines. From a second terminal on your computer, forward the exact port the reader printed. Replace **both** instances of 8765 if necessary. The reader checks the browser's Host header against its listening port. Mismatched ports cause a 404 page or a 401 API response.
 
 ```sh
 ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:8765:127.0.0.1:8765 skybox
 ```
 
-Visit the same local reader URL. Keep Qdrant and the database on the server. Use [one-way delivery](operations.md#optional-one-way-delivery-to-a-droplet) for approved events from another device. Stop the tunnel with Ctrl+C. A client with general shell access to the server can bypass application access checks.
+Visit `http://127.0.0.1:8765/` using that same port. Keep Qdrant and the database on the server. Use [one-way delivery](operations.md#optional-one-way-delivery-to-a-droplet) for approved events from another device. Stop the tunnel with Ctrl+C. A client with general shell access to the server can bypass application access checks.
 
 ## What you just reproduced
 

@@ -76,6 +76,14 @@ A recipe points at the executable [hook.sh](../examples/hook.sh). It takes four 
 
 Check the installed client's configuration UI and send a synthetic prompt after enabling hooks. A matching `health` count and two verified messages establish prompt and reply capture for that client mode. If the provider doesn't supply both fields, document the gap. The repository never installs hooks for you.
 
+### Check a T3 Code project
+
+Install the recipe in a new disposable project on the machine **running the provider**. Start a new thread. For Claude Code check both prompt and completion. The native Antigravity command hook exposes the prompt only. For a runner that can observe a completed turn, try the [live T3 example](automatic.md#try-a-real-t3-code-turn). A hold therefore needs an explicit resume. The adapters strip recognized T3 instruction and runtime wrappers from visible prompts. A tool can submit a prompt, so the stored role cannot establish who typed it. Check a new synthetic turn after each client upgrade. If a recognized envelope is damaged, the adapter treats it as a thread hold so that an ambiguous privacy command cannot expose later messages. Verify the client format before resuming. Earlier imports stay unchanged. If your own data already contains injected instructions, review and correct those records and every exported copy separately.
+
+After any update, send a unique word and request a *different* reply word assembled from two fragments. Search each word and check the result role, original text and citation. Test `/cortex once` with a fictional prompt, verify the absence of the private words and resume the thread before sending a new marker. Use a separate source for each provider.
+
+Interactive recipes can exit successfully on malformed input so the agent can continue. Check for `hook_paused`. Conflicting text for the same Codex turn or Cursor generation and role pauses the source too. For a host with several visible replies per generation, use the [generic adapter](automatic.md#5-connect-a-custom-agent) with a unique stable message ID per reply. Moving the checkout or its `.venv/bin/python` breaks the generated launcher. Recreate the project-local environment and regenerate the recipe before verifying another canary.
+
 ## Recover a paused hook
 
 The installed recipe and the diagnostic CLI serve different jobs. Run the CLI

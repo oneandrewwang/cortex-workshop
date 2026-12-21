@@ -48,15 +48,38 @@ class PromptTests(unittest.TestCase):
             )
             self.assertEqual(parse("claude", final)["text"], envelope(text))
 
-    def test_malformed_envelope_pauses_only_its_source(self):
+    def test_wrapped_commands_and_metadata_across_hosts(self):
+        private = "/cortex once\norchard"
+        block = "<workspace_folders>lab folder</workspace_folders>"
+        inner = "<runtime_info>setup</runtime_info>"
+        for raw in (
+            envelope(private) + block,
+            envelope(private + inner + block),
+            private + inner,
+            envelope(private),
+        ):
+            for adapter, event in (
+                ("codex", "UserPromptSubmit"),
+                ("gemini", "BeforeAgent"),
+                ("claude", "UserPromptSubmit"),
+                ("cursor", "beforeSubmitPrompt"),
+            ):
+                data = dict(hook_event_name=event, session_id="test", prompt=raw)
+                self.assertEqual(parse(adapter, data)["text"], private)
+            generic = dict(
+                thread="demo", key="id", at="2025-01-01T00:00:00Z", role="user", text=raw
+            )
+            self.assertEqual(parse("generic", generic)["text"], private)
+
+    def test_malformed_envelope_holds_only_its_own_thread(self):
         with tempfile.TemporaryDirectory() as directory:
             db = Path(directory).resolve() / "demo.db"
             with Store(db) as store:
                 capture.enroll(store, "sky", "planner", "antigravity", "2025-01-01T00:00:00Z")
 
-            def submit(text):
+            def submit(text, thread="demo"):
                 payload = dict(
-                    hookEventName="PreInvocation", conversationId="demo", lastUserInput=text
+                    hookEventName="PreInvocation", conversationId=thread, lastUserInput=text
                 )
                 return host_hook.run(
                     db, "sky", "planner", "antigravity", io.BytesIO(json.dumps(payload).encode())
@@ -64,10 +87,15 @@ class PromptTests(unittest.TestCase):
 
             for text in ("/cortex once\nhidden", "held", "/cortex resume", "visible"):
                 self.assertTrue(submit(envelope(text)))
-            self.assertFalse(submit(envelope("/cortex hold")[:-10]))
-            self.assertTrue(host_hook.paused(db, "sky", "planner"))
-            self.assertFalse(submit("unconfirmed"))
+            self.assertTrue(submit(envelope("/cortex hold")[:-10]))
+            self.assertFalse(host_hook.paused(db, "sky", "planner"))
+            self.assertTrue(submit("unconfirmed"))
+            self.assertTrue(submit("<user_request> is a literal tag", "other"))
+            self.assertTrue(submit("still active", "other"))
             with Store(db, readonly=True) as store:
+                feed = capture.health(store, "sky", ["planner"])["feeds"][0]
+                self.assertIn("/cortex resume", feed["prompt_only"])
+                self.assertTrue(store.search("sky", ["planner"], "active")["hits"])
                 hits = store.search(
                     "sky", ["planner"], "hidden held visible machine helper unconfirmed"
                 )

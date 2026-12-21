@@ -56,14 +56,16 @@ From your computer, confirm that `ssh -T skybox 'whoami'` prints only `learner`.
 git archive --format=tar HEAD | ssh -T skybox \
   'umask 077 && mkdir "$HOME/cortex-workshop" && tar -xf - -C "$HOME/cortex-workshop"'
 ssh -T skybox 'cd ~/cortex-workshop && ~/.local/bin/uv sync --locked --extra mcp --inexact --python 3.12'
-ssh -T skybox 'umask 077 && mkdir -p ~/cortex-data && cd ~/cortex-workshop && \
+ssh -T skybox 'umask 077 && mkdir -p ~/cortex-data && cd ~/cortex-workshop &&
   .venv/bin/python -m cortex --db ~/cortex-data/sky.db ingest examples/sky.jsonl'
-ssh -T skybox 'cd ~/cortex-workshop && .venv/bin/python -m cortex \
-  --db ~/cortex-data/sky.db status --project sky --source planner --source builder'
+ssh -T skybox 'cd ~/cortex-workshop &&
+  .venv/bin/python -m cortex --db ~/cortex-data/sky.db status --project sky --source planner --source builder'
 ssh -T skybox 'cd ~/cortex-workshop && .venv/bin/python -m examples.two_agents'
 ```
 
 Run each step only after the previous one succeeds. The source archive contains everything committed at `HEAD`, so inspect your tracked files before transferring a fork. The example uses only the synthetic data on the server. No personal database is copied from the client.
+
+For the complete vector setup and web reader, continue with [the full lab on the server](full-stack.md#optional-droplet-access). Its SSH tunnel needs the **same port** on the local and remote ends. Keep the database, model and Qdrant on the server.
 
 ### Remote MCP configuration
 

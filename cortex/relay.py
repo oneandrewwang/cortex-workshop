@@ -64,7 +64,19 @@ def send(alias, packet):
     return json.loads(result.stdout.decode("utf-8"), object_pairs_hook=_unique)
 
 
-def deliver(store, project, source, limit=50):
+def head(store, project, source):
+    """Inspect the pending reference without returning the message or SSH details."""
+    if not feed(store.db, project, source)["destination"]:
+        raise ValueError("forwarding disabled")
+    row = store.db.execute(
+        """SELECT event_id,revision,received FROM deliveries
+           WHERE project=? AND source=? AND pending=1 ORDER BY rowid LIMIT 1""",
+        (project, source),
+    ).fetchone()
+    return dict(row) if row else None
+
+
+def deliver(store, project, source, limit=50, *, cancel_head=None):
     """Send a bounded batch. Failed sends stay queued until the next invocation."""
     import fcntl
 
@@ -77,6 +89,20 @@ def deliver(store, project, source, limit=50):
             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError as exc:
             raise ValueError("delivery already in progress") from exc
+        if cancel_head is not None:
+            # Compare again under both locks. A lost SSH receipt is never
+            # grounds for automatically discarding a pending transfer.
+            with store.db:
+                store.db.execute("BEGIN IMMEDIATE")
+                row = head(store, project, source)
+                if not row or tuple(cancel_head) != (row["event_id"], row["revision"]):
+                    raise ValueError("pending head changed")
+                store.db.execute(
+                    """UPDATE deliveries SET pending=-1
+                       WHERE project=? AND source=? AND event_id=? AND revision=? AND pending=1""",
+                    (project, source, *cancel_head),
+                )
+            return {"acknowledged": 0, "cancelled": 1}
         return _deliver(store, project, source, limit)
     finally:
         os.close(fd)

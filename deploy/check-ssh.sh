@@ -68,4 +68,8 @@ ssh -T skybox 'umask 077 && mkdir ~/cortex-data ~/cortex-lab-data && cd ~/cortex
     .venv/bin/python -m cortex --db ~/cortex-lab-data/brain.db enroll --project sky --source laptop --adapter receiver &&
     test "$(stat -c %a ~/cortex-data)" = 700 && test "$(stat -c %a ~/cortex-data/sky.db)" = 600 &&
     .venv/bin/python -m examples.two_agents'
+if ssh -T sky-writer whoami </dev/null >/dev/null 2>&1; then
+    echo "Expected the delivery identity to reject a shell command"
+    exit 1
+fi
 .venv/bin/python tests/ssh_reader.py "$lab"

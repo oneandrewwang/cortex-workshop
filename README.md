@@ -14,7 +14,7 @@ The planner rejected the camera because dark clouds alone don't establish rain. 
 
 [Automatic capture](docs/automatic.md) · [Run the lab](docs/lab.md) · [Build it from scratch](docs/build.md) · [Connect agents](docs/agents.md) · [Local or Droplet](docs/hosting.md) · [Try semantic search](docs/hybrid.md)
 
-**[What the workshop reproduces](docs/review.md)** · [Give each client its own permissions](docs/readers.md#issue-limited-web-keys) · [Recover a paused hook](docs/hooks.md#recover-a-paused-hook)
+**[What the workshop reproduces](docs/review.md)** · [Run a live T3 turn](docs/automatic.md#try-a-real-t3-code-turn) · [Integration checks](docs/review.md#integration-checks) · [Give each client its own permissions](docs/readers.md#issue-limited-web-keys) · [Recover a paused hook](docs/hooks.md#recover-a-paused-hook)
 
 ## Your first handoff
 

@@ -13,7 +13,7 @@ from cortex.search_server import PAGE, make_server
 from cortex.store import Store
 
 
-def visit(page, url, key, db, decision, *, narrow):
+def visit(page, url, key, limited, db, decision, *, narrow):
     errors = []
     page.on("pageerror", lambda error: errors.append(type(error).__name__))
     page.set_default_timeout(8000)
@@ -33,15 +33,34 @@ def visit(page, url, key, db, decision, *, narrow):
     ui("#api-key").fill("wrong")
     ui("#api-key").press("Enter")
     expect(ui("#key-error")).to_be_visible()
+
     # Playwright can include form values in diagnostics. Never log a fill error.
-    try:
-        ui("#api-key").fill(key)
-    except Exception:
-        raise RuntimeError("could not fill the private test key") from None
-    ui("#api-key").press("Enter")
-    expect(ui("#workspace")).to_be_visible()
-    expect(ui("#api-key")).to_have_value("")
+    def unlock(token):
+        try:
+            ui("#api-key").fill(token)
+            ui("#api-key").press("Enter")
+        except Exception:
+            raise RuntimeError("could not enter the private test key") from None
+        expect(ui("#workspace")).to_be_visible()
+        assert ui("#api-key").input_value() == ""
+
+    unlock(limited)
+    expect(ui("#history-control")).to_be_hidden()
+    expect(ui("#health-button")).to_be_hidden()
+    expect(ui("#source option")).to_have_text(["All sources", "builder"])
+    search("camera")
+    expect(ui(".result-source")).to_have_text("builder")
+    ui("#lock-button").click()
+    unlock(key)
     ui("#source").select_option("planner")
+    search("tallpine")
+    ui(".result").click()
+    expect(ui(".anchor .message-text")).to_contain_text("tallpine")
+    ui(".anchor").get_by_role("button", name="Next part").click()
+    expect(ui(".anchor .message-text")).to_contain_text("finalpine")
+    ui(".anchor").get_by_role("button", name="Previous part").click()
+    expect(ui(".anchor .message-text")).to_contain_text("tallpine")
+    ui("#reader-close").click()
     search("unicorn")
     expect(ui(".result mark")).to_have_text("unicorn")
     expect(ui(".result img")).to_have_count(0)
@@ -93,7 +112,9 @@ def visit(page, url, key, db, decision, *, narrow):
     expect(ui(".result")).to_have_count(0)
     assert page.evaluate("!localStorage.length && !sessionStorage.length")
     assert not errors, errors
-    print("Verified unlock, search, citations, paging, archive, health, withdrawal and lock")
+    print(
+        "Verified grants, long passages, search, citations, paging, archive, health, withdrawal and lock"
+    )
 
 
 def exercise(browser, root, width):
@@ -103,6 +124,14 @@ def exercise(browser, root, width):
         messages = read_batch(stream)
     decision = next(row for row in messages if row["key"] == "sensor-decision")
     messages.append({**decision, "key": "unicode", "text": "İ unicorn <img> example"})
+    messages.append(
+        {
+            **decision,
+            "thread": "passages",
+            "key": "long",
+            "text": "a " * 4500 + "tallpine " + "b " * 4500 + "finalpine",
+        }
+    )
     with Store(db) as store:
         store.ingest(
             messages
@@ -115,7 +144,9 @@ def exercise(browser, root, width):
         archive, here / "history.jsonl", project="sky", source="planner", format_name="records"
     )
     key = secrets.token_urlsafe(32)
-    with make_server(db, "sky", ["planner", "builder"], key=key, archive=archive) as server:
+    with make_server(
+        db, "sky", ["planner", "builder"], key=key, archive=archive, grants=["panel:browse:builder"]
+    ) as server:
         worker = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.05})
         worker.start()
         try:
@@ -123,7 +154,8 @@ def exercise(browser, root, width):
                 viewport={"width": width, "height": 844}, reduced_motion="reduce"
             ) as context:
                 url = f"http://127.0.0.1:{server.server_port}/"
-                visit(context.new_page(), url, key, db, decision, narrow=width <= 1000)
+                limited = next(iter(server.issued))
+                visit(context.new_page(), url, key, limited, db, decision, narrow=width <= 1000)
         finally:
             server.shutdown()
             worker.join()

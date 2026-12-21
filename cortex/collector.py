@@ -152,14 +152,25 @@ def add_commands(commands, reader):
     reader("project", "index a bounded vector batch").add_argument("--batch", type=int, default=128)
     one("receive", "accept one pinned SSH delivery on stdin")
     deliver = one("deliver", "send a bounded pending batch to the enrolled SSH alias")
-    deliver.add_argument("--limit", type=int, default=50)
+    action = deliver.add_mutually_exclusive_group()
+    action.add_argument("--limit", type=int, default=50)
+    action.add_argument(
+        "--inspect", action="store_true", help="show only the oldest pending citation"
+    )
+    action.add_argument(
+        "--cancel-head",
+        nargs=2,
+        metavar=("EVENT_ID", "REVISION"),
+        help="cancel one matching pending delivery without sending it",
+    )
 
 
 def run(args):
     command = args.command
     project, source = args.project, args.source
     path = private_path(args.db, new=command in {"enroll", "watch"})
-    with Store(path, readonly=command in {"health", "recipe"}) as store:
+    inspect = command == "deliver" and args.inspect
+    with Store(path, readonly=command in {"health", "recipe"} or inspect) as store:
         if command == "recipe":
             from .capture import feed
             from .recipes import recipe
@@ -175,11 +186,13 @@ def run(args):
         if command == "hook":
             return hook(store, project, source, args.adapter, sys.stdin.buffer)
         if command in {"deliver", "receive"}:
-            from .relay import deliver, receive
+            from .relay import deliver, head, receive
 
             if command == "receive":
                 return receive(store, project, source, sys.stdin.buffer)
-            return deliver(store, project, source, args.limit)
+            if inspect:
+                return {"pending_head": head(store, project, source)}
+            return deliver(store, project, source, args.limit, cancel_head=args.cancel_head)
         if command != "watch" or not 1 <= args.interval <= 86400:
             raise ValueError("invalid interval")
         inbox = private_path(args.directory, directory=True)

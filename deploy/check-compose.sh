@@ -12,6 +12,7 @@ ready() {
 }
 "${compose[@]}" config -q
 "${compose[@]}" up -d
+trap '"${compose[@]}" stop >/dev/null' EXIT
 id=$("${compose[@]}" ps -q qdrant)
 docker inspect -f '{{json .HostConfig.PortBindings}}' "$id" | "$py" -c '
 import json, sys
@@ -57,4 +58,11 @@ check offline
 "${compose[@]}" start
 ready
 check restored
-"${compose[@]}" stop
+
+# Change the host port only. Re-creating the container must preserve volumes.
+export CORTEX_QDRANT_PORT=16333
+server=http://127.0.0.1:$CORTEX_QDRANT_PORT
+"${compose[@]}" up -d
+[[ $("${compose[@]}" port qdrant 6333) == "127.0.0.1:$CORTEX_QDRANT_PORT" ]]
+ready
+check remapped

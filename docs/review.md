@@ -43,6 +43,18 @@ The optional real Qdrant check needs the [isolated vector lab](qdrant.md).
 Use a disposable service and a verified encoder. Only synthetic fixtures
 belong in a public test run.
 
+### Integration checks
+
+The [workflow](../.github/workflows/test.yml) runs three more exercises on fresh hosted Ubuntu runners.
+
+| Environment | What gets verified |
+| --- | --- |
+| [Docker Compose](../deploy/check-compose.sh) | Loopback-only port binding, readiness, projection, keyword fallback, restart and a changed host port with the same volumes |
+| [Isolated Ubuntu and SSH](../deploy/check-ssh.sh) | A fresh learner account, archive transfer, remote MCP, authenticated HTTP forwarding, a restricted writer and identical citations at both ends |
+| [Firefox](search.md#run-a-real-browser-check) | Desktop and narrow-screen behavior with disposable databases |
+
+The two shell scripts are for hosted CI. The Ubuntu container runs a real SSH server with temporary keys. Provider provisioning, firewall configuration, billing and public networking are outside this check. The optional [live T3 test](automatic.md#try-a-real-t3-code-turn) requires the operator's own provider and runs separately from CI.
+
 ## Where your installation will differ
 
 - Prefer [local hosting](hosting.md). A [Droplet](hosting.md#optional-droplet)

@@ -65,33 +65,50 @@ _TOOL_NOTICE = (
 )
 
 
+def _without_metadata(text: str) -> str:
+    # Only trim complete suffix blocks. Quoted examples inside prose stay intact.
+    for _ in range(4):
+        for tag in ("runtime_info", "workspace_folders"):
+            if text.endswith(f"</{tag}>"):
+                start, separator, _ = text.rpartition(f"<{tag}>")
+                if not separator:
+                    return "/cortex temporary"
+                text = start.rstrip()
+                break
+        else:
+            return text
+    return "/cortex temporary"
+
+
 def _prompt(text: str) -> str:
-    if text.startswith("<t3_code_instructions>"):
+    """Recognize host wrappers before checking privacy controls.
+
+    A damaged envelope could hide a hold. Treat it like a temporary hold
+    on just that thread, without dropping subsequent events from other threads.
+    """
+    hold = "/cortex temporary"
+    wrapped = text.startswith("<t3_code_instructions>")
+    if wrapped:
         _, end, text = text.partition("</t3_code_instructions>")
-        if not end:
-            raise ValueError("incomplete host instructions")
+        if not end or not text.strip().startswith("<user_request>"):
+            return hold
         text = text.strip()
-        if not text.startswith("<user_request>"):
-            raise ValueError("missing host request")
-    if text.startswith("<user_request>") and "<runtime_info>" in text:
-        request, end, runtime = text.partition("</user_request>")
-        if (
-            not end
-            or not runtime.strip().startswith("<runtime_info>")
-            or not runtime.endswith("</runtime_info>")
-            or "<user_request>" in request[len("<user_request>") :]
-            or "<runtime_info>" in request
-            or "</user_request>" in runtime
-        ):
-            raise ValueError("ambiguous host request")
-        text = request.removeprefix("<user_request>").strip()
-    elif text.startswith("<user_request>") and text.endswith("</user_request>"):
-        text = text.removeprefix("<user_request>").removesuffix("</user_request>").strip()
-    elif text.startswith("<user_request>"):
-        raise ValueError("incomplete host request")
+
+    text = _without_metadata(text)
+    if text.startswith("<user_request>"):
+        body, end, extra = text.removeprefix("<user_request>").partition("</user_request>")
+        if end:
+            if extra.strip() or "<user_request>" in body:
+                return hold
+            text = _without_metadata(body.strip())
+        elif wrapped or _TOOL_NOTICE in text:
+            return hold
+        # A literal opening tag on its own is also legitimate user prose.
     text = text.removeprefix(_TOOL_NOTICE).strip()
-    if not text or text.startswith(("<t3_code_instructions>", "<runtime_info>")):
-        raise ValueError("missing visible prompt")
+    if not text or text.startswith(
+        ("<t3_code_instructions>", "<runtime_info>", "<workspace_folders>")
+    ):
+        return hold
     return text
 
 
@@ -196,11 +213,10 @@ def parse(adapter: str, payload: dict[str, Any]) -> dict[str, Any] | None:
 
     if adapter not in ADAPTERS or not isinstance(payload, dict):
         return None
-    if adapter == "generic":
-        return _generic(payload)
     if not _visible_event(payload):
         return None
     parser = {
+        "generic": _generic,
         "codex": _codex,
         "claude": _claude,
         "gemini": _gemini,
@@ -208,6 +224,6 @@ def parse(adapter: str, payload: dict[str, Any]) -> dict[str, Any] | None:
         "antigravity": _antigravity,
     }[adapter]
     event = parser(payload)
-    if event and event["role"] == "user" and adapter in ("claude", "antigravity"):
+    if event and event["role"] == "user":
         event["text"] = _prompt(event["text"])
     return event
