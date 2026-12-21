@@ -1,0 +1,100 @@
+"""Optional, one-way delivery of newly captured events via an SSH forced command."""
+
+import json
+import subprocess
+
+from .capture import SENSITIVE, feed, now
+from .records import _unique, encode, identify, slug
+
+MAX_PACKET = 65536
+
+
+def receive(store, project, source, stream):
+    """The server chooses the scope. A packet cannot grant its own scope."""
+    policy = feed(store.db, project, source, "receiver")
+    raw = stream.read(MAX_PACKET + 1)
+    if len(raw) > MAX_PACKET:
+        raise ValueError("oversized packet")
+    record = json.loads(raw.decode("utf-8"), object_pairs_hook=_unique)
+    event, revision = identify(record)
+    if record["at"] < policy["since"] or SENSITIVE.search(record["text"]):
+        raise ValueError("record outside receiver policy")
+    if (record["project"], record["source"]) != (project, source):
+        raise ValueError("delivery scope mismatch")
+    # IDs have already been normalized at the edge. Preserve them so both
+    # machines agree on the citation, even on retry after a lost response.
+    with store.db:
+        store.db.execute("BEGIN IMMEDIATE")
+        if not store._known(event, revision):
+            if store.db.execute("SELECT 1 FROM heads WHERE event_id=?", (event,)).fetchone():
+                raise ValueError("revision conflict")
+            store._append(record, event, revision)
+            store.db.execute(
+                "UPDATE feeds SET accepted=accepted+1,last_event=? WHERE project=? AND source=?",
+                (now(), project, source),
+            )
+        store.db.execute(
+            "UPDATE feeds SET last_check=? WHERE project=? AND source=?", (now(), project, source)
+        )
+    return {"event_id": event, "revision": revision}
+
+
+def send(alias, packet):
+    """No shell interpolation, remote script, or private key in the repository."""
+    result = subprocess.run(
+        [
+            "ssh",
+            "-T",
+            "-o",
+            "BatchMode=yes",
+            "-o",
+            "StrictHostKeyChecking=yes",
+            "-o",
+            "ForwardAgent=no",
+            slug(alias),
+            "cortex-receive",
+        ],
+        input=packet,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+        timeout=30,
+        check=True,
+    )
+    return json.loads(result.stdout.decode("utf-8"), object_pairs_hook=_unique)
+
+
+def deliver(store, project, source, limit=50):
+    """Send a bounded batch. Failed sends stay queued until the next invocation."""
+    if not 1 <= limit <= 500:
+        raise ValueError("invalid batch size")
+    alias = feed(store.db, project, source)["destination"]
+    if not alias:
+        raise ValueError("forwarding disabled")
+    pending = store.db.execute(
+        """SELECT event_id,revision FROM deliveries
+           WHERE project=? AND source=? AND pending=1 ORDER BY rowid LIMIT ?""",
+        (project, source, limit),
+    ).fetchall()
+    sent = held = 0
+    for event, revision in pending:
+        try:
+            evidence = store.evidence(project, [source], event, revision)
+        except LookupError:
+            evidence = None
+        if not evidence or not evidence.pop("current"):
+            # Never replay stale text. Record cancellation without losing the receipt.
+            state = -1
+            held += 1
+        else:
+            evidence.pop("event_id")
+            evidence.pop("revision")
+            receipt = send(alias, encode(evidence))
+            if receipt != {"event_id": event, "revision": revision}:
+                raise ValueError("delivery receipt mismatch")
+            state = 0
+            sent += 1
+        with store.db:
+            store.db.execute(
+                "UPDATE deliveries SET pending=? WHERE event_id=? AND pending=1", (state, event)
+            )
+    return {"acknowledged": sent, "cancelled": held}

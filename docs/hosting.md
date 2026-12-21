@@ -81,6 +81,8 @@ Use `ssh` as the client command with the following arguments. `-T` avoids alloca
 
 Test `cortex_status`, ask `cortex_context` for `wet restart`, then read back `next-check` with `cortex_evidence`. If a client can run arbitrary commands with this SSH identity it can also bypass the reader. Use a separate restricted account or an enforced SSH command before giving access to a less trusted client.
 
+For automatic delivery from another computer, use the [scoped SSH writer and recovery instructions](operations.md#optional-one-way-delivery-to-a-droplet). The writer uses a different identity from your MCP reader.
+
 ## Backup and restore drill
 
 Run this in the checkout on the machine holding the database, as its owner. Use a fresh destination for each snapshot.

@@ -8,7 +8,7 @@
 
 The planner rejected the camera because dark clouds alone don't establish rain. The builder still needs to restart the simulator while the sensor is wet. Those details live in **different conversations**. I'll show you how to get both back without feeding either agent the entire transcript.
 
-[Run the lab](docs/lab.md) · [Build it from scratch](docs/build.md) · [Connect agents](docs/agents.md) · [Local or Droplet](docs/hosting.md) · [Try semantic search](docs/hybrid.md)
+[Automatic capture](docs/automatic.md) · [Run the lab](docs/lab.md) · [Build it from scratch](docs/build.md) · [Connect agents](docs/agents.md) · [Local or Droplet](docs/hosting.md) · [Try semantic search](docs/hybrid.md)
 
 ## Your first handoff
 
@@ -35,13 +35,34 @@ python -m cortex --db "$DB" context 'dome rain sensor' \
 
 With a fresh database you'll see five whole messages and `"omitted": 2`. The poster discussion didn't match. Two other messages matched but didn't fit. Try a budget of 256 and watch what happens to the count.
 
+## Let the agents write their own handoffs
+
+Once you trust the local lab, try the entire capture path with simulated callbacks. You don't need real chat history, API keys, agent accounts or a server.
+
+```sh
+uv sync --locked --all-extras --python 3.12
+.venv/bin/python -m examples.automatic
+```
+
+Two fictional providers deliver prompts and replies. A private exchange stays out of the index. Replayed callbacks are deduplicated. A third client verifies both agents’ evidence over MCP.
+
+| Connect | How |
+| --- | --- |
+| Codex, Claude Code, Gemini CLI, Cursor | [Generate private hook settings](docs/hooks.md) for visible prompts and replies |
+| Antigravity | [App prompt hook or SDK turn callbacks](docs/automatic.md#antigravity-sdk) |
+| OpenClaw | [Allowlist one direct conversation](docs/openclaw.md) |
+| Custom agents | [Send one visible message on stdin](docs/automatic.md#5-connect-a-custom-agent) |
+| ChatGPT, Muse, JSONL | [Watch a private inbox](docs/exports.md) for supplied exports |
+
+**[Start the automatic capture guide →](docs/automatic.md)** Each source is opt-in. A hook needs a host that emits events. A watched directory needs an exporter. Nothing scans your home directory or installs itself.
+
 ## What you're building
 
 ```mermaid
 flowchart LR
-  P[Planner] --> R[Review visible messages]
+  P[Planner] --> R[Enrolled capture or reviewed import]
   B[Builder] --> R
-  R -->|JSONL| S[(SQLite revisions)]
+  R -->|Visible messages| S[(SQLite revisions)]
   S --> C[Current messages in scope]
   C --> F[FTS5]
   C -. optional .-> V[Local vectors]
@@ -64,12 +85,18 @@ flowchart LR
 Install [uv](https://docs.astral.sh/uv/getting-started/installation/) for the optional Model Context Protocol (MCP) adapter. These clients speak real MCP over standard input and output. They're small scripts, so you can inspect each request without paying for model calls.
 
 ```sh
-uv sync --locked --extra mcp --python 3.12
+uv sync --locked --all-extras --python 3.12
 .venv/bin/python -m examples.two_agents
 .venv/bin/python -m unittest discover -s tests -v
 ```
 
 The [agent guide](docs/agents.md) covers Codex, Claude Code, generic stdio clients and a Python integration for agents without MCP. Use the same database for trusted agents that should share knowledge. Give each process only the sources it needs.
+
+## Run beyond the demo
+
+- [Inspect a cited timeline](docs/browse.md) in your terminal and [record reviewed facts](docs/claims.md) with exact supporting evidence.
+- [Index larger collections](docs/projection.md) with persistent vectors and bounded background work.
+- [Operate the system](docs/operations.md) with privacy holds, coverage checks, login jobs, an optional SSH delivery queue and a recovery drill.
 
 ## Where to run it
 
@@ -77,8 +104,8 @@ The [agent guide](docs/agents.md) covers Codex, Claude Code, generic stdio clien
 
 ## Before you import your own messages
 
-Read the [privacy and trust boundaries](SECURITY.md). The workshop accepts only explicit imports. It never scans agent directories. Review text before capture. A connected cloud agent can still send retrieved text to its provider. A stored message never authorizes an action.
+Read the [privacy and trust boundaries](SECURITY.md). Automatic capture saves future visible text from enrolled clients. Turn off capture before discussing private material. Review exports before supplying them. A connected cloud agent can still send retrieved text to its provider. A stored message never authorizes an action.
 
-This is a teaching implementation for one trusted operator. It uses plaintext SQLite, explicit corrections and a small optional vector scan. Automatic collection, account isolation, durable raw archives, and a production vector service are outside this example.
+This is a teaching implementation for one trusted operator. It uses plaintext SQLite, explicit corrections and optional local embeddings. It retains normalized evidence. Raw provider archives, multi-user isolation and a distributed vector service are outside this build.
 
 [MIT license](LICENSE) · [Test and contribute](CONTRIBUTING.md)

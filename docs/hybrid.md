@@ -53,7 +53,7 @@ A valid citation can support an irrelevant result. Keep a negative case in your 
 3. Keep vector matches scoring at least 0.25, an adjustable teaching choice. Rank them by similarity. Add `1 / (60 + position)` for each list an event appears in, starting at position one. A hit near the top of both lists gets two votes.
 4. Return the original rows in score order. Pack the brief once. No separate index can return stale text because we recompute from this snapshot.
 
-For a small lab, the exact scan is easy to audit. Above 500 current messages in the requested scope, the code explicitly falls back to lexical search. For a larger project, index vectors by event **and** revision, then recheck every candidate against current SQLite heads before returning text. Measure recall and deletion behavior before making that your default.
+For up to 500 current messages, the workshop encodes this scope on demand. Above that limit, it uses the [persistent projection](projection.md) when complete. A partial or missing index triggers labeled lexical fallback. The persisted path fuses up to 500 lexical candidates and 50 semantic candidates, then packs the brief. Omission counts include lexical matches and the admitted dense shortlist. They cannot count every possible semantic neighbor.
 
 ## What other projects taught me
 

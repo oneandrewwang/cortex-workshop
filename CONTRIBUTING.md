@@ -5,10 +5,11 @@ A good change teaches one behavior and includes a tiny fictional example that co
 From the root with [uv](https://docs.astral.sh/uv/getting-started/installation/) installed, run the same checks as CI.
 
 ```sh
-uv sync --locked --extra mcp --python 3.12
+uv sync --locked --all-extras --python 3.12
 .venv/bin/python -m unittest discover -s tests -v
 .venv/bin/python examples/check_handoff.py
 .venv/bin/python -m examples.two_agents
+.venv/bin/python -m examples.automatic
 .venv/bin/python -m examples.evaluate
 ```
 

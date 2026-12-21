@@ -167,7 +167,7 @@ class Store:
         seen = {row["source"]: dict(row) for row in rows}
         return {
             "project": project,
-            "coverage": "explicit imports only",
+            "coverage": "observed records only, completeness unknown",
             "sources": [seen.get(s, {"source": s, "current": 0, "latest": None}) for s in sources],
         }
 
@@ -187,8 +187,9 @@ class Store:
             raise ValueError("limit must be 1 to 50")
         params = scope(project, sources)
         visible = VISIBLE.format(extra_join="", marks=",".join("?" for _ in params[1:]))
-        # Read both lists in one snapshot. Release the reader lock before
-        # encoding. A later evidence read tells us if a quote has since changed.
+        # Keep both rankings on one SQLite snapshot. Small-scope encoding
+        # can happen outside the transaction after copying the candidate rows.
+        projected = None
         size = hybrid.MAX_CANDIDATES if self.model_dir else limit
         join = "JOIN words ON words.rowid=r.id"
         lexical_view = VISIBLE.format(extra_join=join, marks=",".join("?" for _ in params[1:]))
@@ -206,6 +207,21 @@ class Store:
                     f"SELECT {COLUMNS} {visible} AND r.id=h.active LIMIT ?",
                     (*params, size + 1),
                 ).fetchall()
+                if len(candidates) > size:
+                    from .projection import rank
+
+                    try:
+                        projected = rank(self, self.model_dir, project, sources, query)
+                    except (ImportError, OSError, ValueError, RuntimeError):
+                        projected = None
+                    if projected:
+                        dense_ids = [h["event_id"] for h in projected]
+                        marks = ",".join("?" for _ in dense_ids)
+                        overlap = self.db.execute(
+                            f"""SELECT count(*) {lexical_view} AND r.id=h.active
+                                AND words MATCH ? AND r.event_id IN ({marks})""",
+                            (*params, expression(query), *dense_ids),
+                        ).fetchone()[0]
 
         total = rows[0]["total"] if rows else 0
         hits = [dict(row) for row in rows]
@@ -213,7 +229,17 @@ class Store:
             del hit["total"]
         ranking = "fts5"
         if self.model_dir and len(candidates) > size:
-            ranking = "fts5 (scope exceeds vector scan limit)"
+            ranking = "fts5 (scope exceeds scan limit, projection unavailable)"
+            if projected is not None:
+                # The projection contributes its best 50 candidates. Count
+                # lexical matches outside the shortlist only once.
+                lexical = [h["event_id"] for h in hits]
+                dense = [h["event_id"] for h in projected]
+                by_id = {h["event_id"]: h for h in [*hits, *projected]}
+                hits = [by_id[key] for key in hybrid.fuse(lexical, dense)]
+                if dense:
+                    total += len(dense) - overlap
+                ranking = "fts5+projected-rrf"
         elif self.model_dir:
             by_id = {row["event_id"]: dict(row) for row in candidates}
             try:

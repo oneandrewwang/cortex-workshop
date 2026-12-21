@@ -2,6 +2,8 @@
 
 I use a **writer** that accepts reviewed messages and a **reader** that can only look them up. Any number of trusted clients can point at the same local SQLite file. Every reader starts with an explicit project and list of sources.
 
+For automatic writes, [enroll a hook or an export inbox](automatic.md). MCP alone provides read access.
+
 ## Prove the connection first
 
 Run from the checkout root. Install [uv](https://docs.astral.sh/uv/getting-started/installation/) first if needed.

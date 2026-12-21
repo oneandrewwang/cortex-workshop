@@ -20,8 +20,9 @@ jobs:
         with:
           version: "0.10.10"
           enable-cache: false
-      - run: uv sync --locked --extra mcp --python "${{ matrix.python }}"
+      - run: uv sync --locked --all-extras --python "${{ matrix.python }}"
       - run: .venv/bin/python -m unittest discover -s tests -v
       - run: .venv/bin/python examples/check_handoff.py
       - run: .venv/bin/python -m examples.two_agents
+      - run: .venv/bin/python -m examples.automatic
       - run: .venv/bin/python -m examples.evaluate

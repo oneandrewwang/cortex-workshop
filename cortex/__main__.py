@@ -22,6 +22,15 @@ def parse_args():
         cmd.add_argument("--source", action="append", required=True, help="repeat to include more")
         return cmd
 
+    from . import collector
+
+    collector.add_commands(commands, reader)
+    commands.add_parser("audit", help="verify the operator database and active search content")
+    worker = reader("maintain", "periodically index vectors or deliver queued events")
+    worker.add_argument("--deliver", action="store_true")
+    worker.add_argument("--interval", type=int, default=300)
+    worker.add_argument("--batch", type=int, default=128)
+    worker.add_argument("--once", action="store_true")
     reader("status", "count current records per source")
     reader("serve", "serve four read-only MCP tools over stdio")
     search = reader("search", "rank matching events")
@@ -48,6 +57,26 @@ def parse_args():
 
 def run(args):
     command = args.command
+    if command in ("enroll", "watch", "hook", "receive", "deliver", "health", "recipe"):
+        from . import collector
+
+        try:
+            return collector.run(args)
+        except Exception:
+            raise ValueError(
+                f"{command} failed. Check enrollment, permissions, format and connectivity."
+            ) from None
+    if command == "maintain":
+        from .operations import maintain
+
+        return maintain(args)
+    if command == "project":
+        from .projection import build
+
+        if not args.model_dir or not args.db.expanduser().is_file():
+            raise ValueError("project requires an existing database and --model-dir")
+        with Store(args.db) as store:
+            return build(store, args.model_dir, args.project, args.source, args.batch)
     if command in ("ingest", "revise"):
         if args.file == "-":
             batch = read_batch(sys.stdin.buffer)
@@ -69,6 +98,10 @@ def run(args):
             return store.withdraw(args.event_id, args.revision)
 
     with Store(args.db, readonly=True, model_dir=args.model_dir) as store:
+        if command == "audit":
+            from .operations import audit
+
+            return audit(store)
         if command == "backup":
             return store.backup(args.destination)
         project, *sources = scope(args.project, args.source)
@@ -91,6 +124,8 @@ def main():
     args = parse_args()
     try:
         result = run(args)
+    except KeyboardInterrupt:
+        return 130
     except (OSError, ValueError, LookupError, RuntimeError, sqlite3.Error) as exc:
         print(f"cortex: {exc}", file=sys.stderr)
         return 1

@@ -1,0 +1,160 @@
+"""Run a single enrolled hook or poll one dedicated, private export inbox."""
+
+import hashlib
+import json
+import os
+import stat
+import sys
+import time
+from pathlib import Path
+
+from .capture import capture, enroll, health, private_path
+from .records import _unique, encode
+from .store import Store
+
+MAX_HOOK = 1024 * 1024
+
+
+def hook(store, project, source, adapter, stream):
+    from .adapters import parse
+
+    raw = stream.read(MAX_HOOK + 1)
+    if len(raw) > MAX_HOOK:
+        raise ValueError("hook too large")
+    payload = json.loads(raw.decode("utf-8"), object_pairs_hook=_unique)
+    if not isinstance(payload, dict):
+        raise ValueError("invalid hook")
+    event = parse(adapter, payload)
+    if event is None and adapter == "generic":
+        raise ValueError("invalid generic event")
+    capture(store, project, source, adapter, [event] if event else [], ignored=int(event is None))
+    # This response goes to the host, never include the prompt or a receipt.
+    return {"continue": True} if adapter == "cursor" else {}
+
+
+def read_file(path):
+    """Read only a completed regular file with no other hard links."""
+    from .exports import MAX_INPUT_BYTES
+
+    private_path(path)
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(fd, "rb") as stream:
+        before = os.fstat(fd)
+        if not stat.S_ISREG(before.st_mode) or before.st_nlink != 1:
+            raise ValueError("unsupported input type")
+        if before.st_uid != os.getuid() or before.st_mode & 0o077:
+            raise ValueError("export is not private")
+        data = stream.read(MAX_INPUT_BYTES + 1)
+        after = os.fstat(fd)
+    if len(data) != before.st_size or before.st_mtime_ns != after.st_mtime_ns:
+        raise ValueError("incomplete export")
+    return data
+
+
+def scan(store, project, source, kind, inbox):
+    from .exports import parse_export
+
+    directory = private_path(inbox, directory=True)
+    suffixes = (".jsonl",) if kind == "jsonl" else (".json", ".zip")
+    adapter = "export-" + kind
+    counts = capture(store, project, source, adapter, [])
+    counts.update(files=0, errors=0)
+    for path in sorted(directory.iterdir()):
+        if path.name.startswith(".") or path.suffix.lower() not in suffixes:
+            continue
+        try:
+            data = read_file(path)
+            token = hashlib.sha256(data).hexdigest()
+            name_hash = hashlib.sha256(path.name.encode()).hexdigest()
+            old = store.db.execute(
+                "SELECT digest FROM files WHERE project=? AND source=? AND name_hash=?",
+                (project, source, name_hash),
+            ).fetchone()
+            if old:
+                if old[0] != token:
+                    raise ValueError("previously imported file changed")
+                continue
+            items = parse_export(kind, data)
+            result = capture(store, project, source, adapter, items, token, name_hash)
+        except Exception:
+            # No receipt for this file. Fix it before the next scan. Processing
+            # later files out of order could skip a privacy control.
+            counts["errors"] += 1
+            break
+        counts["files"] += 1
+        for key, value in result.items():
+            counts[key] += value
+    return counts
+
+
+def add_commands(commands, reader):
+    from .adapters import ADAPTERS
+    from .exports import FORMATS
+
+    def one(name, description):
+        parser = commands.add_parser(name, help=description)
+        parser.add_argument("--project", required=True)
+        parser.add_argument("--source", required=True)
+        return parser
+
+    from .recipes import EVENTS
+
+    one("recipe", "print local hook configuration without installing it").add_argument(
+        "--adapter", choices=tuple(EVENTS), required=True
+    )
+    register = one("enroll", "opt in one source to future hook events")
+    register.add_argument("--adapter", choices=(*ADAPTERS, "receiver"), required=True)
+    receive_hook = one("hook", "accept one callback on stdin")
+    receive_hook.add_argument("--adapter", choices=ADAPTERS, required=True)
+    watch = one("watch", "poll a private directory of explicitly supplied exports")
+    watch.add_argument("directory", type=Path)
+    watch.add_argument("--format", choices=FORMATS, required=True)
+    watch.add_argument("--once", action="store_true")
+    watch.add_argument("--interval", type=int, default=30)
+    for cmd in (watch, register):
+        cmd.add_argument("--since", help="explicit UTC cutoff, defaults to first enrollment")
+        cmd.add_argument("--forward-to", help="opt in to queued delivery to one SSH alias")
+    reader("health", "inspect collector counters and pending deliveries")
+    reader("project", "index a bounded vector batch").add_argument("--batch", type=int, default=128)
+    one("receive", "accept one pinned SSH delivery on stdin")
+    deliver = one("deliver", "send a bounded pending batch to the enrolled SSH alias")
+    deliver.add_argument("--limit", type=int, default=50)
+
+
+def run(args):
+    command = args.command
+    project, source = args.project, args.source
+    path = private_path(args.db, new=command in {"enroll", "watch"})
+    with Store(path, readonly=command in {"health", "recipe"}) as store:
+        if command == "recipe":
+            from .capture import feed
+            from .recipes import recipe
+
+            feed(store.db, project, source, args.adapter)
+            return recipe(path, project, source, args.adapter)
+        if command == "health":
+            return health(store, project, source)
+        if command == "enroll":
+            if args.adapter == "receiver" and args.forward_to:
+                raise ValueError("a receiver cannot forward")
+            return enroll(store, project, source, args.adapter, args.since, args.forward_to)
+        if command == "hook":
+            return hook(store, project, source, args.adapter, sys.stdin.buffer)
+        if command in {"deliver", "receive"}:
+            from .relay import deliver, receive
+
+            if command == "receive":
+                return receive(store, project, source, sys.stdin.buffer)
+            return deliver(store, project, source, args.limit)
+        if command != "watch" or not 1 <= args.interval <= 86400:
+            raise ValueError("invalid interval")
+        inbox = private_path(args.directory, directory=True)
+        enroll(store, project, source, "export-" + args.format, args.since, args.forward_to)
+        while True:
+            report = scan(store, project, source, args.format, inbox)
+            if args.once:
+                if report["errors"]:
+                    raise ValueError("export rejected")
+                return report
+            print(encode(report).decode(), flush=True)
+            time.sleep(args.interval)

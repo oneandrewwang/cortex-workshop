@@ -20,3 +20,7 @@ __pycache__/
 .git/
 !/examples/stdio.sh
 .ruff_cache/
+!/examples/hook.sh
+!/examples/openclaw/HOOK.md
+!/examples/openclaw/handler.js
+!/examples/openclaw/package.json
