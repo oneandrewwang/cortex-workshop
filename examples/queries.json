@@ -1,0 +1,10 @@
+[
+  {"query":"dome rain sensor", "expect":["sensor-decision","next-check"]},
+  {"query":"camera", "expect":["camera-proposal","sensor-decision"]},
+  {"query":"wet restart", "expect":["next-check"]},
+  {"query":"violet", "expect":["poster-color"]},
+  {"query":"pizza toppings", "expect":[]},
+  {"query":"reboot", "expect":["next-check"]},
+  {"query":"shut during precipitation", "expect":["builder-receipt"]},
+  {"query":"rejected visualization", "expect":[]}
+]

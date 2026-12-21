@@ -1,0 +1,103 @@
+"""Run from the repository root with python -m cortex --help."""
+
+import argparse
+import sqlite3
+import sys
+from pathlib import Path
+
+from .records import encode, read_batch
+from .retrieval import scope
+from .store import Store
+
+
+def parse_args():
+    parser = argparse.ArgumentParser(description="Share cited history across agents.")
+    parser.add_argument("--db", type=Path, required=True, help="private SQLite file")
+    parser.add_argument("--model-dir", type=Path, help="optional verified local embedding files")
+    commands = parser.add_subparsers(dest="command", required=True)
+
+    def reader(name, help_text):
+        cmd = commands.add_parser(name, help=help_text)
+        cmd.add_argument("--project", required=True)
+        cmd.add_argument("--source", action="append", required=True, help="repeat to include more")
+        return cmd
+
+    reader("status", "count current records per source")
+    reader("serve", "serve four read-only MCP tools over stdio")
+    search = reader("search", "rank matching events")
+    search.add_argument("query")
+    search.add_argument("--limit", type=int, default=5)
+    context = reader("context", "pack a cited brief")
+    context.add_argument("query")
+    context.add_argument("--budget", type=int, default=2400, help="UTF-8 bytes")
+    evidence = reader("evidence", "read an exact revision")
+    ingest = commands.add_parser(
+        "ingest", help="load reviewed JSONL, creating the database if needed"
+    )
+    revise = commands.add_parser("revise", help="apply a single corrected record")
+    withdraw = commands.add_parser("withdraw", help="hide an event and all its revisions")
+    for command in [evidence, revise, withdraw]:
+        command.add_argument("event_id")
+        command.add_argument("revision")
+    for command in [ingest, revise]:
+        command.add_argument("file", help="JSONL file or - for stdin")
+    backup = commands.add_parser("backup", help="create a new private snapshot")
+    backup.add_argument("destination", type=Path)
+    return parser.parse_args()
+
+
+def run(args):
+    command = args.command
+    if command in ("ingest", "revise"):
+        if args.file == "-":
+            batch = read_batch(sys.stdin.buffer)
+        else:
+            with open(args.file, "rb") as stream:
+                batch = read_batch(stream)
+        if command == "ingest":
+            with Store(args.db) as store:
+                return store.ingest(batch)
+        if len(batch) != 1:
+            raise ValueError("revise needs exactly one record")
+
+    if command in ("revise", "withdraw"):
+        if not args.db.expanduser().is_file():
+            raise ValueError("expected an existing database")
+        with Store(args.db) as store:
+            if command == "revise":
+                return store.revise(args.event_id, args.revision, batch[0])
+            return store.withdraw(args.event_id, args.revision)
+
+    with Store(args.db, readonly=True, model_dir=args.model_dir) as store:
+        if command == "backup":
+            return store.backup(args.destination)
+        project, *sources = scope(args.project, args.source)
+        if command == "status":
+            return store.status(project, sources)
+        if command == "search":
+            return store.search(project, sources, args.query, args.limit)
+        if command == "context":
+            return store.context(project, sources, args.query, args.budget)
+        if command == "evidence":
+            return store.evidence(project, sources, args.event_id, args.revision)
+
+    # Close the startup check before starting the long-lived process.
+    from .mcp_server import serve
+
+    serve(args.db, project, sources, args.model_dir)
+
+
+def main():
+    args = parse_args()
+    try:
+        result = run(args)
+    except (OSError, ValueError, LookupError, RuntimeError, sqlite3.Error) as exc:
+        print(f"cortex: {exc}", file=sys.stderr)
+        return 1
+    if result is not None:
+        sys.stdout.buffer.write(encode(result) + b"\n")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,22 @@
+# A memory database, exports and logs stay outside version control.
+*
+!*/
+!.gitignore
+!.github/workflows/test.yml
+!README.md
+!LICENSE
+!SECURITY.md
+!CONTRIBUTING.md
+!pyproject.toml
+!uv.lock
+!/cortex/*.py
+!/tests/*.py
+!/docs/*.md
+!/examples/*.py
+!/examples/sky.jsonl
+!/examples/queries.json
+.venv/
+__pycache__/
+.git/
+!/examples/stdio.sh
+.ruff_cache/
