@@ -17,6 +17,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Iterable
 
+from .capture import SENSITIVE, private_path
 from .exports import FORMATS, MAX_INPUT_BYTES, parse_export
 from .records import MAX_TEXT_BYTES, encode, read_batch, slug
 from .retrieval import excerpt, expression, pack, page, scope
@@ -142,7 +143,7 @@ class Archive:
             raise ValueError("input exceeds the size limit")
         digest = hashlib.sha256(input_bytes or b"").hexdigest()
         input_id = digest
-        added = duplicates = 0
+        added = duplicates = withdrawn = 0
         with self.db:
             self.db.execute("BEGIN IMMEDIATE")
             self.db.execute(
@@ -163,18 +164,18 @@ class Archive:
             input_id = input_row[0]
             for line_no, item in enumerate(rows, start=1):
                 event_id, revision = _fingerprint(item)
-                if self.db.execute(
-                    "SELECT 1 FROM archive_revisions WHERE event_id=? AND revision=?",
-                    (event_id, revision),
-                ).fetchone():
-                    duplicates += 1
-                    continue
                 head = self.db.execute(
                     """SELECT h.withdrawn,h.active,r.revision FROM archive_heads h
                     JOIN archive_revisions r ON r.id=h.active WHERE h.event_id=?""",
                     (event_id,),
                 ).fetchone()
-                if head and head[0]:
+                if head and head["withdrawn"]:
+                    withdrawn += 1
+                    continue
+                if self.db.execute(
+                    "SELECT 1 FROM archive_revisions WHERE event_id=? AND revision=?",
+                    (event_id, revision),
+                ).fetchone():
                     duplicates += 1
                     continue
                 if head:
@@ -212,7 +213,12 @@ class Archive:
                     (event_id, row_id),
                 )
                 added += 1
-        return {"input_id": input_id, "added": added, "duplicates": duplicates}
+        return {
+            "input_id": input_id,
+            "added": added,
+            "duplicates": duplicates,
+            "withdrawn": withdrawn,
+        }
 
     def withdraw(self, event_id: str, revision: str) -> dict[str, object]:
         with self.db:
@@ -244,12 +250,18 @@ def import_file(
     source: str,
     format_name: str,
     retain_bytes: bool = False,
+    allow_sensitive: bool = False,
     location: str = "input",
     replace_revision: str | None = None,
 ) -> dict[str, int | str]:
     """Import one explicitly named reviewed file into the archive."""
 
-    project, source, location = slug(project), slug(source), slug(location)
+    archive = private_path(archive, new=True)
+    project, source = slug(project), slug(source)
+    try:
+        location = slug(location)
+    except ValueError:
+        raise ValueError("use a short lowercase label for --location, never a path") from None
     file = Path(file).expanduser()
     with file.open("rb") as stream:
         data = stream.read(MAX_INPUT_BYTES + 1)
@@ -271,6 +283,12 @@ def import_file(
         raise ValueError("unsupported import format")
     if not records:
         raise ValueError("reviewed file contains no visible records")
+    if not allow_sensitive:
+        for ordinal, record in enumerate(records, start=1):
+            if any(SENSITIVE.search(record[name]) for name in ("thread", "key", "text")):
+                raise ValueError(
+                    f"possible sensitive data in visible record {ordinal}. Redact before import or review --allow-sensitive."
+                )
     with _open_archive(archive, readonly=False) as store:
         return store.import_records(
             records,
@@ -370,13 +388,13 @@ def search(
 ) -> dict[str, object]:
     """Search explicit historical scope and return cited hits with provenance."""
 
-    if mode not in ("keyword", "deep", "personal", "auto"):
-        raise ValueError("mode must be keyword, deep, personal or auto")
+    if mode not in ("keyword", "literal", "deep", "personal", "auto"):
+        raise ValueError("mode must be keyword, literal, deep, personal or auto")
     if type(limit) is not int or not 1 <= limit <= 50:
         raise ValueError("limit must be 1 to 50")
     project, sources = _scope(project, sources)
     clauses, values = _filters(optional_filters)
-    expression(query)
+    term = expression(query)
     # A stored role cannot answer a question about who the owner is or
     # what they personally said. Do this before opening the archive.
     if mode == "personal" or re.search(
@@ -410,11 +428,17 @@ def search(
     )
     query_sql = f"""SELECT r.id,count(*) OVER () AS match_total {lexical_view}
         ORDER BY w.rank,r.at DESC,r.event_id LIMIT ?"""
+    if mode == "literal":
+        # For example, a Japanese phrase may be one part of a longer FTS token.
+        # Keep every normal scope filter and bind the text as data.
+        query_sql = f"""SELECT r.id,count(*) OVER () AS match_total {visible}
+            WHERE {where} AND instr(r.text,?)>0 ORDER BY r.at DESC,r.event_id LIMIT ?"""
+        term = query
     with Archive(archive, readonly=True) as store:
         if use_deep and qdrant:
             _vector_views(store, model_dir, qdrant)
         store.db.execute("BEGIN")
-        matches = store.db.execute(query_sql, (*params, expression(query), size)).fetchall()
+        matches = store.db.execute(query_sql, (*params, term, size)).fetchall()
         total = matches[0]["match_total"] if matches else 0
         rows = [
             excerpt(
@@ -434,7 +458,7 @@ def search(
             for row in rows[:3]
         ):
             use_deep = False
-        ranking = "fts5"
+        ranking = "literal" if mode == "literal" else "fts5"
         hits_rows = rows
         if use_deep:
             from . import hybrid
@@ -611,6 +635,11 @@ def _parser() -> argparse.ArgumentParser:
     )
     imp.add_argument("--retain-bytes", action="store_true")
     imp.add_argument(
+        "--allow-sensitive",
+        action="store_true",
+        help="allow flagged records after explicit review of this file",
+    )
+    imp.add_argument(
         "--replace-revision", help="exact previously reviewed revision for one correction"
     )
     search_cmd = commands.add_parser("search")
@@ -618,7 +647,7 @@ def _parser() -> argparse.ArgumentParser:
     search_cmd.add_argument("--project", required=True)
     search_cmd.add_argument("--source", action="append", required=True)
     search_cmd.add_argument(
-        "--mode", choices=("keyword", "deep", "personal", "auto"), default="auto"
+        "--mode", choices=("keyword", "literal", "deep", "personal", "auto"), default="auto"
     )
     search_cmd.add_argument("--budget", type=int, default=12_000)
     search_cmd.add_argument("--limit", type=int, default=10)
@@ -660,6 +689,7 @@ def main(argv: list[str] | None = None) -> int:
                 source=args.source,
                 format_name=args.format,
                 retain_bytes=args.retain_bytes,
+                allow_sensitive=args.allow_sensitive,
                 replace_revision=args.replace_revision,
                 location=args.location,
             )
@@ -690,7 +720,10 @@ def main(argv: list[str] | None = None) -> int:
                 raise ValueError("missing archive")
             with Archive(args.archive) as store:
                 result = store.withdraw(args.event_id, args.revision)
-    except (OSError, ValueError, LookupError, RuntimeError, sqlite3.Error) as exc:
+    except (OSError, UnicodeError):
+        print("history: check file access, available space and UTF-8 input", file=sys.stderr)
+        return 1
+    except (ValueError, LookupError, RuntimeError, sqlite3.Error) as exc:
         print(f"history: {exc}", file=sys.stderr)
         return 1
     sys.stdout.buffer.write(encode(result) + b"\n")

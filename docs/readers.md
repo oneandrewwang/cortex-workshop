@@ -28,7 +28,7 @@ includes `text_offset`, `text_total`, and `text_complete`.
 ## Optional history tools
 
 Add `--archive PATH` to register `cortex_history` and
-`cortex_history_evidence`. Every call must set `include_history: true`. This
+`cortex_history_evidence`. Check `history_enabled` in `cortex_status` to confirm the reader configuration. Every history call must set `include_history: true`. This
 keeps historical retrieval an explicit choice in each request. History accepts
 a source narrowing argument and optional `thread`, `role`, `start_at`, and
 `end_at` filters. History hits include the archive provenance object. Two archive reads may
@@ -39,7 +39,7 @@ For an unfiltered archive miss, set `fallback_current: true` on
 `cortex_history` to try the same allowed sources in the current database.
 Check `ranking` for `current fallback` and resolve those citations through
 `cortex_evidence`. This is off by default and never applies to withheld
-questions or thread, date or role filters. A history-only web key cannot
+questions, `literal` searches or thread, date or role filters. A history-only web key cannot
 cross stores.
 
 ```sh

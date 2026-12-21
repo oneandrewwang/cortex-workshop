@@ -45,7 +45,7 @@ def hook(store, project, source, adapter, stream, *, scope=None):
             return {}
         event = parse(adapter, payload)
         if (
-            adapter == "claude"
+            adapter in ("claude", "codex")
             and event
             and event["role"] == "assistant"
             and payload.get("stop_hook_active") is True

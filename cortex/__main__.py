@@ -71,6 +71,10 @@ def parse_args():
         "--selected-thread", help="enable tools restricted to this thread and one source"
     )
     web = reader("web", "run a read-only search UI on loopback")
+    for service in (mcp, web):
+        service.add_argument(
+            "--archive", type=Path, dest="reader_archive", help="separate history database"
+        )
     web.add_argument(
         "--grant",
         action="append",
@@ -100,7 +104,12 @@ def parse_args():
         command.add_argument("file", help="JSONL file or - for stdin")
     backup = commands.add_parser("backup", help="create a new private snapshot")
     backup.add_argument("destination", type=Path)
-    return parser.parse_args()
+    args = parser.parse_args()
+    if getattr(args, "reader_archive", None):
+        if args.archive:
+            parser.error("specify --archive once")
+        args.archive = args.reader_archive
+    return args
 
 
 def run(args):
@@ -114,6 +123,10 @@ def run(args):
             or not 1 <= int(args.qdrant.rstrip("/").split(":")[-1]) <= 65535
         ):
             raise ValueError("--qdrant requires --model-dir and http://127.0.0.1:PORT")
+    if command in ("serve", "web") and not args.db.expanduser().is_file():
+        raise ValueError(
+            "missing current database. Enroll a source or import the workshop example first."
+        )
     if args.archive:
         if command not in ("serve", "web"):
             raise ValueError(

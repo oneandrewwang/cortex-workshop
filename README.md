@@ -65,9 +65,10 @@ Once you trust the local lab, try the entire capture path with simulated callbac
 uv sync --locked --all-extras --python 3.12
 .venv/bin/python -m examples.automatic
 .venv/bin/python -m examples.native
+.venv/bin/python -m examples.codex_migration
 ```
 
-Two fictional providers deliver prompts and replies. A private exchange stays out of the index. Replayed callbacks are deduplicated. A third client verifies both agents’ evidence over MCP. The second lab checks five generated hook recipes, including duplicate replies.
+Two fictional providers deliver prompts and replies. A private exchange stays out of the index. Replayed callbacks are deduplicated. A third client verifies both agents’ evidence over MCP. The second lab checks five generated hook recipes, including duplicate replies. The third starts with a fictional ChatGPT ZIP, imports one selected conversation twice, captures a new Codex exchange and verifies that only an explicit history request can retrieve the old answer.
 
 | Connect | How |
 | --- | --- |

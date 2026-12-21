@@ -100,6 +100,30 @@ class HistoryTests(unittest.TestCase):
             ],
         )
 
+    def test_literal_uses_existing_scope_and_keeps_withdrawal(self):
+        item = record("jp", "ドームには雨センサーを使う")
+        self.input.write_bytes(json.dumps(item).encode())
+
+        def load():
+            return import_file(
+                self.archive, self.input, project="sky", source="planner", format_name="records"
+            )
+
+        self.assertEqual(load()["added"], 1)
+        for source, expected in (("planner", 1), ("other", 0)):
+            result = search(self.archive, "sky", [source], "雨センサー", mode="literal")
+            self.assertEqual(len(result["hits"]), expected)
+            self.assertEqual(result["ranking"], "literal")
+        with Archive(self.archive) as store:
+            store.withdraw(*identify(item))
+        self.assertFalse(
+            search(self.archive, "sky", ["planner"], "雨センサー", mode="literal")["hits"]
+        )
+        item["text"] = "redacted"
+        self.input.write_bytes(json.dumps(item).encode())
+        status = load()
+        self.assertEqual((status["added"], status["duplicates"], status["withdrawn"]), (0, 0, 1))
+
     def test_archive_marker_refuses_a_current_store(self) -> None:
         from cortex.store import Store
 

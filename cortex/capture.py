@@ -271,7 +271,9 @@ def _accept(store, policy, item, received):
     mode = _mode(db, scope)
     native = item["key"]
     continuation = (
-        policy["adapter"] == "claude" and item.get("continued") and item["role"] == "assistant"
+        policy["adapter"] in ("claude", "codex")
+        and item.get("continued")
+        and item["role"] == "assistant"
     )
     if continuation and native is None:
         return "skipped"  # No way to establish whether the first reply was private.

@@ -27,6 +27,8 @@ stores a filesystem path as public provenance. The original bytes are not kept
 by default. Add `--retain-bytes` only when the private archive is the approved
 place for that copy.
 
+Use an owner-only archive directory (`700`) and private files (`600`) outside the workshop checkout. At import, Cortex checks visible message text and identifiers for common secrets, email addresses and local user paths. It stops the batch before writing a flagged record. Review and redact the file first. Use `--allow-sensitive` only after checking **every** record for false positives. The override covers the whole file. No pattern check detects all personal data.
+
 ## Search with provenance
 
 ```sh
@@ -43,6 +45,7 @@ briefs.
 The modes are deliberately explicit.
 
 * `keyword` uses the SQLite FTS5 index.
+* `literal` scans for an exact case-sensitive substring. Try this when a short phrase such as `雨具` is part of a longer word and keyword search misses it. This can take longer on large archives.
 * `deep` uses the optional verified local model when `model_dir` is supplied,
   with an exact scan up to 500 messages or an explicitly configured Qdrant index.
   Check `ranking` for keyword fallback when an index or encoder is unavailable.
@@ -52,7 +55,7 @@ The modes are deliberately explicit.
 * `auto` tries keywords first. If a top-three excerpt contains every term, it
   keeps the lexical result. Otherwise it can use the configured local model.
 
-A local scan is capped at 500 rows and 4 MiB. With Qdrant, a filtered deep
+A local vector scan is capped at 500 rows and 4 MiB. With Qdrant, a filtered deep
 query sends at most 4,096 matching event IDs to narrow the vector query, then
 checks the returned revisions in SQLite. Broader filtered requests use keyword
 search and say to narrow the scope. Unfiltered searches retain project and
@@ -83,6 +86,8 @@ python -m cortex.history --archive "$ARCHIVE" evidence EVENT_ID REVISION \
   --project sky --source planner
 ```
 
+## Correcting a private import
+
 An import that changes an existing record fails until you inspect it and
 supply the expected current hash. Put only the one updated record in your
 reviewed file and keep its project, source, thread and key unchanged.
@@ -96,6 +101,14 @@ python -m cortex.history --archive "$ARCHIVE" import "$CORRECTION" \
 The write retires the old search entry. An older revision remains attributable and reports `current: false` while its
 event has a newer head. A withdrawn event is hidden from exact reads and
 search. A project or source outside the requested scope is unavailable.
+
+To hide a mistaken import, take its event ID and current revision from a verified hit and run
+
+```sh
+python -m cortex.history --archive "$ARCHIVE" withdraw EVENT_ID REVISION
+```
+
+**Withdrawal leaves the text on disk.** Repeat imports count those events under `withdrawn` and keep them hidden, even if you changed the text. Corrections also retain old revisions. If private material must be excluded from the file you serve, stop readers, build a new archive from reviewed and redacted inputs, verify the clean copy, and reconnect only that copy. Keep any old files, retained bytes, backups and indexes protected. Use a separate clean vector index if needed.
 
 The archive has a distinct SQLite application marker. It refuses to open the
 current Cortex database as a history archive, which prevents an accidental

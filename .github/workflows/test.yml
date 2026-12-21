@@ -26,6 +26,7 @@ jobs:
       - run: .venv/bin/python -m examples.two_agents
       - run: .venv/bin/python -m examples.automatic
       - run: .venv/bin/python -m examples.native
+      - run: .venv/bin/python -m examples.codex_migration
       - run: .venv/bin/python -m examples.evaluate
 
   integration:

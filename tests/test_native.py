@@ -36,6 +36,32 @@ class NativeVerificationTests(unittest.TestCase):
     def check(self):
         verify(self.db, "sky", "writer", self.code)
 
+    def test_codex_continuations_preserve_privacy_and_later_turns(self):
+        with Store(self.db) as store:
+            capture.enroll(store, "sky", "daily", "codex")
+
+        def send(turn, role, text, continued=False):
+            payload = dict(session_id="example", turn_id=turn)
+            if role == "user":
+                payload.update(hook_event_name="UserPromptSubmit", prompt=text)
+            else:
+                payload.update(
+                    hook_event_name="Stop", last_assistant_message=text, stop_hook_active=continued
+                )
+            stream = io.BytesIO(json.dumps(payload).encode())
+            self.assertTrue(host_hook.run(self.db, "sky", "daily", "codex", stream))
+
+        for turn, text in (("a", "/cortex once"), ("b", "visible")):
+            send(turn, "user", text)
+            send(turn, "assistant", "first " + turn)
+            for _ in range(2):
+                send(turn, "assistant", "continued " + turn, True)
+        send("c", "user", "after")
+        with Store(self.db, readonly=True) as store:
+            rows = store.db.execute("SELECT text FROM revisions ORDER BY id")
+            self.assertEqual([r[0] for r in rows], ["visible", "first b", "continued b", "after"])
+            self.assertFalse(host_hook.paused(self.db, "sky", "daily"))
+
     def test_top_level_named_session_both_roles_and_independent_retries(self):
         for event in ("UserPromptSubmit", "Stop"):
             self.send(event, agent_id="child", prompt_id="child")

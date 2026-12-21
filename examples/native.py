@@ -14,6 +14,10 @@ from cortex import capture, recipes
 from cortex.store import Store
 
 
+class CheckFailed(ValueError):
+    """Only fixed diagnostics from the canary check are safe to display."""
+
+
 def challenge(code):
     if not re.fullmatch("[0-9a-f]{10}", code):
         raise ValueError("use a new challenge code")
@@ -28,19 +32,27 @@ def verify(db, project, source, code):
     with Store(capture.private_path(db), readonly=True) as reader:
         state = capture.health(reader, project, [source])["feeds"][0]
         if state.get("hook_paused") or state.get("sync_failed"):
-            raise ValueError("source needs review")
+            raise CheckFailed(
+                "Capture is paused or sync failed. Check source health before retrying."
+            )
         threads = []
         for role, query, text in (("user", marker, prompt), ("assistant", reply, reply)):
             hits = reader.search(project, [source], query)["hits"]
             if len(hits) != 1:
-                raise ValueError("missing or duplicated marker")
+                if not hits:
+                    raise CheckFailed(
+                        f"Missing {role} marker. Check hook delivery and the exact challenge."
+                    )
+                raise CheckFailed(f"Duplicate {role} marker. Check for multiple writers.")
             hit = hits[0]
             exact = reader.evidence(project, [source], hit["event_id"], hit["revision"])
             if not exact["current"] or (exact["role"], exact["text"]) != (role, text):
-                raise ValueError("different visible text")
+                raise CheckFailed(
+                    f"The {role} marker arrived but the role or text differs. Check punctuation and extra text."
+                )
             threads.append(exact["thread"])
         if threads[0] != threads[1]:
-            raise ValueError("split thread")
+            raise CheckFailed("The two markers are in different threads.")
 
 
 def exercise(folder, adapter):
@@ -157,6 +169,8 @@ def main():
             with tempfile.TemporaryDirectory() as folder:
                 for adapter in recipes.EVENTS:
                     exercise(Path(folder).resolve(), adapter)
+    except CheckFailed as exc:
+        parser.exit(1, f"{exc} Use a fresh challenge.\n")
     except (OSError, ValueError, LookupError, sqlite3.Error, subprocess.SubprocessError):
         parser.exit(
             1,

@@ -9,7 +9,10 @@ from __future__ import annotations
 import io
 import json
 import math
+import re
+import stat
 import zipfile
+import zlib
 from datetime import datetime, timezone
 from pathlib import PurePosixPath
 from typing import Any
@@ -115,61 +118,125 @@ def _row(thread: str, role: str, text: str, key: str, at: str) -> dict[str, str]
     }
 
 
-def _zip_member(data: bytes, *, manifest: bool) -> bytes:
-    try:
-        archive = zipfile.ZipFile(io.BytesIO(data))
-        infos = archive.infolist()
-    except (OSError, zipfile.BadZipFile, RuntimeError):
-        raise _fail("invalid export archive") from None
+def _members(archive: zipfile.ZipFile) -> list[zipfile.ZipInfo]:
+    infos = archive.infolist()
     if not infos or len(infos) > MAX_ROWS:
         raise _fail("invalid export archive")
-    total = 0
-    choices: list[zipfile.ZipInfo] = []
     for info in infos:
-        name = info.filename
-        path = PurePosixPath(name)
-        if path.is_absolute() or ".." in path.parts or "\\" in name:
+        path = PurePosixPath(info.filename)
+        if path.is_absolute() or ".." in path.parts or "\\" in info.filename:
             raise _fail("unsafe archive path")
-        if info.is_dir() or info.flag_bits & 0x1:
+    return infos
+
+
+def chatgpt_parts(archive: zipfile.ZipFile) -> list[zipfile.ZipInfo]:
+    """Accept one array or one uninterrupted numeric series. Never pick a winner."""
+    parts = {}
+    directory = None
+    for info in _members(archive):
+        path = PurePosixPath(info.filename)
+        match = re.fullmatch(r"conversations(?:[-_]?([0-9]{1,6}))?\.json", path.name.lower())
+        if not match:
             continue
-        if info.file_size < 0 or info.file_size > MAX_MEMBER_BYTES:
-            raise _fail("archive member exceeds the size limit")
-        total += info.file_size
-        if total > MAX_TOTAL_MEMBER_BYTES:
-            raise _fail("archive exceeds the size limit")
-        base = path.name.lower()
-        if (manifest and base == "manifest.json") or (
-            not manifest and base == "conversations.json"
+        if (
+            (directory is not None and path.parent != directory)
+            or info.is_dir()
+            or (info.flag_bits & 1 or stat.S_ISLNK(info.external_attr >> 16))
         ):
-            choices.append(info)
-    if len(choices) != 1:
-        raise _fail("expected exactly one export manifest")
-    try:
-        payload = archive.read(choices[0])
-    except (OSError, RuntimeError, zipfile.BadZipFile):
-        raise _fail("cannot read export member") from None
-    if len(payload) > MAX_MEMBER_BYTES:
-        raise _fail("export member exceeds the size limit")
-    return payload
+            raise _fail("ambiguous or unreadable conversation files")
+        directory = path.parent
+        index = int(match[1]) if match[1] else -1
+        if index in parts:
+            raise _fail("duplicate conversation file")
+        parts[index] = info
+    if not parts:
+        raise _fail("missing conversation files")
+    if -1 in parts:
+        if len(parts) != 1:
+            raise _fail("mixed conversation files")
+    else:
+        start = min(parts)
+        if start not in (0, 1) or max(parts) - start + 1 != len(parts):
+            raise _fail("incomplete numbered conversation files")
+    return [parts[n] for n in sorted(parts)]
 
 
-def _payload(data: bytes, *, manifest: bool) -> bytes:
+def _payloads(data: bytes, *, manifest: bool) -> list[bytes]:
     if len(data) > MAX_INPUT_BYTES:
         raise _fail("export exceeds the input size limit")
-    if data[:2] == b"PK":
-        return _zip_member(data, manifest=manifest)
-    return data
+    if data[:2] != b"PK":
+        return [data]
+    try:
+        with zipfile.ZipFile(io.BytesIO(data)) as archive:
+            infos = _members(archive)
+            if manifest:
+                parts = [
+                    i for i in infos if PurePosixPath(i.filename).name.lower() == "manifest.json"
+                ]
+                if len(parts) != 1 or parts[0].flag_bits & 1 or parts[0].is_dir():
+                    raise _fail("expected exactly one export manifest")
+            else:
+                parts = chatgpt_parts(archive)
+            checked = infos if manifest else parts
+            member_limit = MAX_MEMBER_BYTES if manifest else MAX_INPUT_BYTES
+            if any(i.file_size > member_limit for i in checked):
+                raise _fail("archive member exceeds the size limit")
+            if sum(i.file_size for i in checked) > MAX_TOTAL_MEMBER_BYTES:
+                raise _fail("archive exceeds the size limit")
+            return [archive.read(part) for part in parts]
+    except (OSError, zipfile.BadZipFile, RuntimeError, EOFError, zlib.error):
+        raise _fail("invalid export archive") from None
+
+
+_HIDDEN = (
+    "hidden",
+    "is_hidden",
+    "is_hidden_from_conversation",
+    "is_visually_hidden",
+    "is_visually_hidden_from_conversation",
+    "is_control",
+    "is_user_system_message",
+    "analysis",
+    "is_analysis",
+)
+
+
+def _visible(message: dict, channel: str) -> bool:
+    metadata = message.get("metadata")
+    if metadata is not None and not isinstance(metadata, dict):
+        return False
+    for layer in (message, metadata or {}):
+        if any(layer.get(flag) for flag in _HIDDEN):
+            return False
+        if layer.get("channel") not in (None, channel) or layer.get("recipient") not in (
+            None,
+            "all",
+        ):
+            return False
+    return True
 
 
 def _chatgpt(data: bytes) -> list[dict[str, str]]:
-    root = _json(_payload(data, manifest=False))
-    if not isinstance(root, list) or len(root) > MAX_ROWS:
-        raise _fail("expected a bounded conversations array")
+    conversations = []
+    for part in _payloads(data, manifest=False):
+        root = _json(part)
+        if not isinstance(root, list) or len(root) + len(conversations) > MAX_ROWS:
+            raise _fail("expected a bounded conversations array")
+        conversations.extend(root)
+    return chatgpt_rows(conversations)
+
+
+def chatgpt_rows(root: list) -> list[dict[str, str]]:
+    """Use the same branch and visibility rules for direct import and private review."""
     output: list[dict[str, str]] = []
     for conversation in root:
         if not isinstance(conversation, dict):
             raise _fail("invalid conversation")
-        thread = _id(conversation.get("id"), "conversation id")
+        if conversation.get("current_node") is None and conversation.get("mapping") == {}:
+            continue
+        thread = _id(
+            conversation.get("id") or conversation.get("conversation_id"), "conversation id"
+        )
         mapping = conversation.get("mapping")
         current = conversation.get("current_node")
         if not isinstance(mapping, dict) or not isinstance(current, str) or current not in mapping:
@@ -199,28 +266,7 @@ def _chatgpt(data: bytes) -> list[dict[str, str]]:
             role = author.get("role") if isinstance(author, dict) else None
             if role not in ("user", "assistant"):
                 continue
-            metadata = message.get("metadata")
-            if isinstance(metadata, dict) and any(
-                metadata.get(flag) is True
-                for flag in (
-                    "is_visually_hidden",
-                    "is_visually_hidden_from_conversation",
-                    "is_hidden",
-                    "is_hidden_from_conversation",
-                    "is_control",
-                )
-            ):
-                continue
-            if (
-                message.get("hidden") is True
-                or message.get("is_visually_hidden_from_conversation") is True
-            ):
-                continue
-            channel = message.get("channel")
-            if channel is not None and channel != "final":
-                continue
-            recipient = message.get("recipient")
-            if recipient not in (None, "all"):
+            if not _visible(message, "final"):
                 continue
             content = message.get("content")
             if not isinstance(content, dict) or content.get("content_type") not in (
@@ -244,15 +290,11 @@ def _main_turn(turn: dict) -> bool:
     """An explicit hidden flag always wins over a main-channel label."""
     if turn.get("channels") != ["main"] or turn.get("channel") not in (None, "main", "final"):
         return False
-    metadata = turn.get("metadata") or {}
-    if not isinstance(metadata, dict) or turn.get("recipient") not in (None, "all"):
-        return False
-    flags = ("hidden", "is_hidden", "is_control", "analysis", "is_analysis", "is_visually_hidden")
-    return not any(turn.get(name) or metadata.get(name) for name in flags)
+    return _visible(turn, "main")
 
 
 def _muse(data: bytes) -> list[dict[str, str]]:
-    root = _json(_payload(data, manifest=True))
+    root = _json(_payloads(data, manifest=True)[0])
     if (
         not isinstance(root, dict)
         or not isinstance(root.get("turns"), list)

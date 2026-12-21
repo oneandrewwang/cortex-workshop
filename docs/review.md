@@ -31,7 +31,7 @@ tell you whether the writer captured every turn.
 
 The [standalone lab](native.md) exercises five real hook launchers with invented inputs. [Verification tests](../tests/test_native.py) catch duplicated or split conversations. [Standalone Antigravity tests](../tests/test_antigravity.py) simulate delayed file creation, malformed replies, workspace changes and recovery.
 
-In an isolated local check, Claude Code 2.1.284 with a named top-level agent and Gemini CLI 0.33.1 each delivered a synthetic prompt and reply from a loopback model stub. No hosted model was needed. Codex, Cursor, standalone Antigravity and the OpenClaw message handler have fixture coverage here. Test your own client version and surface with a fresh challenge.
+In an isolated local check, Claude Code 2.1.284 with a named top-level agent and Gemini CLI 0.33.1 each delivered a synthetic prompt and reply from a loopback model stub. No hosted model was needed. A separate Codex CLI check used an isolated profile, a trusted test project and a loopback model stub to verify both hooks and the MCP connection. Cursor, standalone Antigravity and the OpenClaw message handler have fixture coverage here. Test your own client version and surface with a fresh challenge.
 
 ## Run the checks
 
@@ -43,6 +43,8 @@ uv sync --locked --all-extras --python 3.12
 .venv/bin/python -m examples.two_agents
 .venv/bin/python -m examples.evaluate
 ```
+
+Run `.venv/bin/python -m examples.codex_migration` to rehearse [the Codex handoff](codex.md) with a fictional ZIP, generated hooks, simulated events and two MCP configurations.
 
 The [reader lab](search.md#verify-without-a-browser) verifies HTTP authentication, transcript readback and archive isolation without starting a browser.
 

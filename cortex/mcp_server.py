@@ -126,6 +126,7 @@ def create_server(
 
         with Store(database, readonly=True, model_dir=model_dir, qdrant=qdrant) as store:
             status = store.status(project, list(scope))
+            status["history_enabled"] = history_archive is not None
             try:
                 from . import monitor
 
@@ -219,7 +220,12 @@ def create_server(
 
             # The stdio client already has both permissions. Never cross
             # stores when a query is withheld or a filter would be lost.
-            if fallback_current and not filters and result.get("status") == "no_archive_match":
+            if (
+                fallback_current
+                and mode != "literal"
+                and not filters
+                and result.get("status") == "no_archive_match"
+            ):
                 from .retrieval import pack
 
                 with Store(
@@ -249,7 +255,7 @@ def create_server(
             end_at: str | None = None,
             fallback_current: bool = False,
         ) -> dict[str, Any]:
-            """Search history. Optional current fallback applies only to unfiltered misses."""
+            """Search history. Use literal for case-sensitive substrings with no current fallback."""
 
             allowed = history_scope(source, include_history)
             filters = {

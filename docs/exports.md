@@ -2,14 +2,36 @@
 
 Moving to Codex? [Export once, import the history you need and enable Codex hooks](codex.md). No ongoing ChatGPT connection is needed.
 
-Keep the original private. Review the visible text and give the parser a copy. The parser returns visible user and assistant turns. It never logs raw
-payloads, extracts files, writes an archive, or calls a model.
+## Prepare a private review
+
+Use a private directory outside any checkout. Set `EXPORT` to a local ZIP or a UTF-8 JSON array. From the installed workshop root, try the following.
+
+```sh
+umask 077
+DATA="$(mktemp -d)"
+EXPORT="$HOME/Downloads/export.zip"
+.venv/bin/python -m cortex.prepare "$EXPORT" --out "$DATA/review"
+```
+
+This step stops before import. It reads only the named download, skips attachments and writes private plaintext under a new directory. Keep free space for the review files. Check the counts before proceeding.
+
+- `parts` counts conversation files. `conversations` counts every entry in order, including empty drafts. `empty` counts selected entries with no visible text.
+- `messages` counts lines across `files` review batches. In `index.tsv` each conversation number maps to an inclusive range of lines in a batch. All numbers start at one. The index leaves out titles and message text.
+- `flagged` counts lines that match common credential, email or home path patterns. `flagged_lines` gives their line numbers in that file. Read every line privately. The check can miss personal data.
+- `--only 1 4` selects entries 1 and 4 from the same unchanged download. `excluded` counts unselected entries. Use a new output directory. Make redactions in the final files because each run starts with the original text.
+- A missing message timestamp or broken branch stops preparation. To intentionally omit whole invalid conversations, add `--skip-invalid` and check `skipped_invalid`. Malformed JSON or a broken ZIP stops the entire run. Cortex never invents a missing time.
+
+Each `review-*.jsonl` holds up to 10,000 turns or 16 MiB. Whole conversations stay together. Edit `text` or remove an entire line before [importing one approved batch at a time](codex.md#optional-one-time-import) with `--format jsonl`. The recorded input hash identifies that reviewed batch. The original ZIP, any previous batches and their backups remain sensitive.
+
+Preparation accepts a regular file up to 4 GiB, up to 1 GiB of uncompressed conversation JSON, and at most 10,000 ZIP entries. Each conversation must fit in 32 MiB of JSON, 10,000 branch nodes and one output batch. If the ZIP exceeds the limit, choose individual conversation JSON files locally and review each separately. Check that all expected parts are present. The parser cannot detect a missing final part.
 
 ## Supported formats
 
 `FORMATS` is deliberately small.
 
-* `chatgpt` accepts a sanitized `conversations.json` or a ZIP containing one.
+* `chatgpt` accepts a reviewed `conversations.json` or a ZIP with that file or one numbered series such as `conversations-000.json` and `conversations-001.json`.
+  Parts must be in one directory and numbered consecutively from zero or one.
+  Mixed single and numbered files, duplicate numbers and gaps stop the import.
   ChatGPT's [official export guide](https://help.openai.com/en/articles/7260999-exporting-your-chatgpt-history-and-data)
   says the download can include a ZIP and conversations in JSON format. The
   parser follows each conversation's `current_node` through its `parent` chain
@@ -48,7 +70,7 @@ The tests use fictional observatory records and never read an export on your
 computer.
 
 ```sh
-python -m unittest tests.test_exports -v
+.venv/bin/python -m unittest tests.test_exports tests.test_prepare -v
 ```
 
 ## Optional inbox for recurring JSONL or Muse exports
@@ -72,9 +94,7 @@ directory.
 
 ## Safety and limits
 
-The parser accepts at most 16 MiB of input and 10,000 turns. Each archive member is limited to 8 MiB and total uncompressed size to 16 MiB. For larger downloads, prepare small reviewed JSONL batches outside the checkout. A provider's full ZIP may exceed these limits. ZIP member paths cannot escape
-their archive, and a ZIP must contain exactly one matching conversations file
-or manifest. Text is limited to 4 MiB of UTF-8 per turn, matching the store.
+Direct import accepts at most 16 MiB of input and 10,000 turns. For ChatGPT ZIPs only conversation files count toward the 16 MiB uncompressed limit. For Muse all members count, with a maximum of 8 MiB each and 16 MiB combined. Use [private review](#prepare-a-private-review) for larger ChatGPT downloads. No ZIP entries are extracted. Text is limited to 4 MiB of UTF-8 per turn, matching the store.
 Duplicate JSON keys, malformed JSON, missing branch links, cycles, invalid
 timestamps, oversize text, and ambiguous archives fail closed. Error messages
 do not print message text or identifiers.
@@ -90,6 +110,4 @@ resource objects, controls, and channels other than `main` are omitted. An
 omitted message is not evidence that it never existed. A malformed visible
 branch stops the parse so a partial handoff is not mistaken for a complete one.
 
-The parser is standard-library-only. It is a clean-room format boundary for the
-teaching repository, not a compatibility promise for every future export
-revision. Add a new fixture and a regression test before extending a format.
+The parser uses only the Python standard library. Export formats can change. Add a synthetic fixture and a regression test before extending a format.
