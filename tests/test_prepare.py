@@ -62,6 +62,7 @@ class ReviewTests(unittest.TestCase):
         self.data.write_bytes(data)
         counts = prepare.prepare(self.data, self.out)
         self.assertEqual((counts["parts"], counts["files"], counts["messages"]), (2, 1, 2))
+        self.assertEqual(counts["warnings"], [])
         file = self.out / "review-00001.jsonl"
         self.assertEqual(file.stat().st_mode & 0o777, 0o600)
         self.assertEqual(self.out.stat().st_mode & 0o777, 0o700)
@@ -77,6 +78,24 @@ class ReviewTests(unittest.TestCase):
             2,
         )
         self.assertNotIn(b"never copy", self.db.read_bytes())
+
+    def test_review_warns_when_zero_might_be_missing(self):
+        self.data.write_bytes(bundle([("conversations-001.json", encode([chat()]))]))
+        counts = prepare.prepare(self.data, self.out)
+        self.assertEqual(counts["messages"], 1)
+        self.assertIn("part 0", counts["warnings"][0])
+        self.data.write_bytes(bundle([("conversations.json", encode([chat()]))]))
+        self.assertEqual(prepare.prepare(self.data, self.root / "plain")["warnings"], [])
+
+    def test_attachment_count_has_its_own_bound(self):
+        files = [("conversations.json", encode([chat()]))]
+        files.extend((f"images/{i}", b"") for i in range(10_001))
+        self.data.write_bytes(bundle(files))
+        self.assertEqual(prepare.prepare(self.data, self.out)["messages"], 1)
+        self.assertEqual(len(exports.parse_export("chatgpt", self.data.read_bytes())), 1)
+        with patch.object(exports, "MAX_CHATGPT_ENTRIES", 10_000):
+            with self.assertRaisesRegex(ValueError, "10000 entries"):
+                prepare.prepare(self.data, self.root / "blocked")
 
     def test_large_member_and_split_at_complete_conversation(self):
         one = chat(1)
@@ -152,6 +171,28 @@ class ReviewTests(unittest.TestCase):
         self.assertFalse(self.out.exists())
         counts = prepare.prepare(self.data, self.out, skip_invalid=True)
         self.assertEqual((counts["skipped_invalid"], counts["messages"]), (1, 1))
+
+    def test_undated_omission_keeps_neighbors_and_never_invents_time(self):
+        item = chat()
+        middle = chat(text="omit this", create_time=None)["mapping"]["one"]
+        last = chat(text="Keep the final answer")["mapping"]["one"]
+        last["message"]["author"]["role"] = "assistant"
+        item["mapping"].update(two=dict(middle, parent="one"), three=dict(last, parent="two"))
+        item["current_node"] = "three"
+        self.data.write_bytes(encode([item]))
+        with self.assertRaisesRegex(ValueError, "--skip-undated"):
+            prepare.prepare(self.data, self.out)
+        with self.assertRaises(exports.MissingTimestamp):
+            exports.parse_export("chatgpt", self.data.read_bytes())
+        counts = prepare.prepare(self.data, self.out, skip_undated=True)
+        self.assertEqual((counts["messages"], counts["skipped_undated"]), (2, 1))
+        self.assertIn("1\tundated_messages\t1\n", (self.out / "omissions.tsv").read_text())
+        file = self.out / "review-00001.jsonl"
+        self.assertNotIn(b"omit this", file.read_bytes())
+        self.assertEqual(self.ingest(file)["added"], 2)
+        self.data.write_bytes(encode([chat(create_time="bad time")]))
+        with self.assertRaisesRegex(ValueError, "invalid conversation"):
+            prepare.prepare(self.data, self.root / "broken", skip_undated=True)
 
     def test_malformed_late_part_or_ambiguous_layout_publishes_no_files(self):
         valid = encode([chat()])

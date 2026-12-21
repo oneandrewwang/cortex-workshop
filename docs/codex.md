@@ -42,7 +42,9 @@ EXPORT="$HOME/Downloads/export.zip"
 "$PY" -m cortex.prepare "$EXPORT" --out "$DATA/review"
 ```
 
-Check the counts. Open `$DATA/review/index.tsv` privately to see which conversation occupies which lines of each `review-*.jsonl` file. The index points to possible sensitive text under `flagged_lines`. Review **every** message locally. Names, private details and secrets can pass the checks. The files contain plaintext and original identifiers. Keep them out of cloud editors, chat prompts and Git.
+If a missing timestamp stops the run, [review the omission options](exports.md#prepare-a-private-review). Add `--skip-undated` to both preparation commands only if you accept gaps in the conversation. Check `omissions.tsv` for affected conversations.
+
+Check `warnings` and the counts. If numbering starts at `001`, verify that the download is complete before continuing. Open `$DATA/review/index.tsv` privately to see which conversation occupies which lines of each `review-*.jsonl` file. The index points to possible sensitive text under `flagged_lines`. Review **every** message locally. Names, private details and secrets can pass the checks. The files contain plaintext and original identifiers. Keep them out of cloud editors, chat prompts and Git.
 
 Pick the conversations you want to carry forward by number from `index.tsv`. Run preparation again **on the same unchanged download** with a fresh directory. Replace `1` below with a number from the index.
 
@@ -50,7 +52,7 @@ Pick the conversations you want to carry forward by number from `index.tsv`. Run
 "$PY" -m cortex.prepare "$EXPORT" --out "$DATA/selected" --only 1
 ```
 
-List multiple numbers after `--only` to keep more. Review the selected files too. A second preparation starts from the original download, so make redactions in the **final** files. Edit `text` with a local JSON editor or remove an unwanted line. Preserve the identifiers and timestamps. See [preparation limits and errors](exports.md#prepare-a-private-review) if the tool flags an invalid conversation or the download is large.
+List multiple numbers after `--only` to keep more. Review the selected files too. A second preparation starts from the original download, so make redactions in the **final** files. Edit `text` with a local JSON editor or remove an unwanted line. Preserve the identifiers and timestamps for messages you keep. If an identifier contains private information, leave that conversation out. See [preparation limits and errors](exports.md#prepare-a-private-review) if the tool flags an invalid conversation or the download is large.
 
 Import **one reviewed file at a time**. The example takes the first batch of your selection. Check the path before proceeding. Only use the original `$DATA/review` files if you reviewed and approved every line in those files.
 
@@ -124,6 +126,12 @@ Start a fresh Codex session. In the CLI, `/mcp` should show `cortex` connected w
 - **Current work** — “Use `cortex_search` to find the answer containing the single word formed by joining ‘meadow’ and ‘CODE’. Verify the original reply with `cortex_evidence`.”
 - **Earlier work** — “Use `cortex_history` with `include_history=true` to find the old observatory discussion. Quote the decision using `cortex_history_evidence` with the same opt-in.”
 
-Both stores use the same project and source labels, so the reader can reach the same work across time. Separate files keep old messages out of ordinary search. Codex can cite the imported text through Cortex. It does not recreate those chats in the Codex thread list.
+Both stores use the same project and source labels, so the reader can reach the same work across time. Ordinary searches only read the current file. Codex can cite the imported text through Cortex. The earlier chats stay out of the Codex thread list.
+
+**A new reply can copy an old quote.** When capture is on, text from the archive that appears in a new prompt or final answer can enter the current database. Disable the capture hooks before looking up sensitive material. Leave the archive disconnected if you want to keep that text away from the model.
+
+## 5. Protect the remaining copies
+
+After verifying a citation in Codex, check the original ZIP, any extracted JSON, `$DATA/review` and `$DATA/selected`. The full review still contains the conversations you left out, and earlier files can contain text you redacted later. Keep only the copies you need in protected storage. Remove unwanted copies individually after checking their paths. Consider backups and synced folders too. Leave `current.db` and any active `history.db` in place.
 
 Once this works, [add another agent](native.md) or [set up the search UI, Qdrant and monitoring](full-stack.md). Keep the workshop’s fictional data in its own files.

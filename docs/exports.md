@@ -15,15 +15,18 @@ EXPORT="$HOME/Downloads/export.zip"
 
 This step stops before import. It reads only the named download, skips attachments and writes private plaintext under a new directory. Keep free space for the review files. Check the counts before proceeding.
 
+- `warnings` asks you to check for a missing part zero if the ZIP starts at part one. A gap between parts always stops preparation. Compare the series with the original download before importing.
 - `parts` counts conversation files. `conversations` counts every entry in order, including empty drafts. `empty` counts selected entries with no visible text.
 - `messages` counts lines across `files` review batches. In `index.tsv` each conversation number maps to an inclusive range of lines in a batch. All numbers start at one. The index leaves out titles and message text.
 - `flagged` counts lines that match common credential, email or home path patterns. `flagged_lines` gives their line numbers in that file. Read every line privately. The check can miss personal data.
 - `--only 1 4` selects entries 1 and 4 from the same unchanged download. `excluded` counts unselected entries. Use a new output directory. Make redactions in the final files because each run starts with the original text.
-- A missing message timestamp or broken branch stops preparation. To intentionally omit whole invalid conversations, add `--skip-invalid` and check `skipped_invalid`. Malformed JSON or a broken ZIP stops the entire run. Cortex never invents a missing time.
+- A missing timestamp stops preparation by default. To keep the dated messages from the same conversation, use `--skip-undated`. Check `skipped_undated`. This skips only messages with a missing or null time. Cortex never guesses when a message was sent.
+- To omit entire invalid conversations, use `--skip-invalid` and check `skipped_invalid`. A broken branch or an invalid date can cost the entire conversation. Malformed JSON or a broken ZIP stops the whole run.
+- Check `omissions.tsv` whenever either option omits anything. It lists the affected conversation numbers, what was left out and how many. Repeat your chosen flags when selecting a subset. Review incomplete exchanges carefully before relying on the remaining messages.
 
 Each `review-*.jsonl` holds up to 10,000 turns or 16 MiB. Whole conversations stay together. Edit `text` or remove an entire line before [importing one approved batch at a time](codex.md#optional-one-time-import) with `--format jsonl`. The recorded input hash identifies that reviewed batch. The original ZIP, any previous batches and their backups remain sensitive.
 
-Preparation accepts a regular file up to 4 GiB, up to 1 GiB of uncompressed conversation JSON, and at most 10,000 ZIP entries. Each conversation must fit in 32 MiB of JSON, 10,000 branch nodes and one output batch. If the ZIP exceeds the limit, choose individual conversation JSON files locally and review each separately. Check that all expected parts are present. The parser cannot detect a missing final part.
+Preparation accepts a regular file up to 4 GiB, up to 1 GiB of uncompressed conversation JSON, and at most 100,000 ZIP entries including attachments. Each conversation must fit in 32 MiB of JSON, 10,000 branch nodes and one output batch. If the ZIP exceeds the limit, choose individual conversation JSON files locally and review each separately. Check that all expected parts are present. The parser cannot detect a missing final part.
 
 ## Supported formats
 

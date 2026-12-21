@@ -24,6 +24,11 @@ MAX_INPUT_BYTES = 16 * 1024 * 1024
 MAX_MEMBER_BYTES = 8 * 1024 * 1024
 MAX_TOTAL_MEMBER_BYTES = 16 * 1024 * 1024
 MAX_ROWS = 10_000
+MAX_CHATGPT_ENTRIES = 100_000
+
+
+class MissingTimestamp(ValueError):
+    """A visible turn with no time can be explicitly omitted during review."""
 
 
 def _unique(pairs: list[tuple[Any, Any]]) -> dict[Any, Any]:
@@ -118,10 +123,10 @@ def _row(thread: str, role: str, text: str, key: str, at: str) -> dict[str, str]
     }
 
 
-def _members(archive: zipfile.ZipFile) -> list[zipfile.ZipInfo]:
+def _members(archive: zipfile.ZipFile, limit: int) -> list[zipfile.ZipInfo]:
     infos = archive.infolist()
-    if not infos or len(infos) > MAX_ROWS:
-        raise _fail("invalid export archive")
+    if not infos or len(infos) > limit:
+        raise _fail(f"expected a ZIP with 1 to {limit} entries")
     for info in infos:
         path = PurePosixPath(info.filename)
         if path.is_absolute() or ".." in path.parts or "\\" in info.filename:
@@ -129,11 +134,11 @@ def _members(archive: zipfile.ZipFile) -> list[zipfile.ZipInfo]:
     return infos
 
 
-def chatgpt_parts(archive: zipfile.ZipFile) -> list[zipfile.ZipInfo]:
-    """Accept one array or one uninterrupted numeric series. Never pick a winner."""
+def chatgpt_parts(archive: zipfile.ZipFile) -> tuple[list[zipfile.ZipInfo], int | None]:
+    """Return an ordered series and its first number, or None for an unnumbered file."""
     parts = {}
     directory = None
-    for info in _members(archive):
+    for info in _members(archive, MAX_CHATGPT_ENTRIES):
         path = PurePosixPath(info.filename)
         match = re.fullmatch(r"conversations(?:[-_]?([0-9]{1,6}))?\.json", path.name.lower())
         if not match:
@@ -154,11 +159,11 @@ def chatgpt_parts(archive: zipfile.ZipFile) -> list[zipfile.ZipInfo]:
     if -1 in parts:
         if len(parts) != 1:
             raise _fail("mixed conversation files")
-    else:
-        start = min(parts)
-        if start not in (0, 1) or max(parts) - start + 1 != len(parts):
-            raise _fail("incomplete numbered conversation files")
-    return [parts[n] for n in sorted(parts)]
+        return [parts[-1]], None
+    start = min(parts)
+    if start not in (0, 1) or max(parts) - start + 1 != len(parts):
+        raise _fail("incomplete numbered conversation files")
+    return [parts[n] for n in sorted(parts)], start
 
 
 def _payloads(data: bytes, *, manifest: bool) -> list[bytes]:
@@ -168,15 +173,15 @@ def _payloads(data: bytes, *, manifest: bool) -> list[bytes]:
         return [data]
     try:
         with zipfile.ZipFile(io.BytesIO(data)) as archive:
-            infos = _members(archive)
             if manifest:
+                infos = _members(archive, MAX_ROWS)
                 parts = [
                     i for i in infos if PurePosixPath(i.filename).name.lower() == "manifest.json"
                 ]
                 if len(parts) != 1 or parts[0].flag_bits & 1 or parts[0].is_dir():
                     raise _fail("expected exactly one export manifest")
             else:
-                parts = chatgpt_parts(archive)
+                parts, _ = chatgpt_parts(archive)
             checked = infos if manifest else parts
             member_limit = MAX_MEMBER_BYTES if manifest else MAX_INPUT_BYTES
             if any(i.file_size > member_limit for i in checked):
@@ -223,12 +228,14 @@ def _chatgpt(data: bytes) -> list[dict[str, str]]:
         if not isinstance(root, list) or len(root) + len(conversations) > MAX_ROWS:
             raise _fail("expected a bounded conversations array")
         conversations.extend(root)
-    return chatgpt_rows(conversations)
+    rows, _ = chatgpt_rows(conversations)
+    return rows
 
 
-def chatgpt_rows(root: list) -> list[dict[str, str]]:
+def chatgpt_rows(root: list, *, skip_undated: bool = False) -> tuple[list[dict[str, str]], int]:
     """Use the same branch and visibility rules for direct import and private review."""
     output: list[dict[str, str]] = []
+    undated = 0
     for conversation in root:
         if not isinstance(conversation, dict):
             raise _fail("invalid conversation")
@@ -277,13 +284,18 @@ def chatgpt_rows(root: list) -> list[dict[str, str]]:
             text = _text(content.get("parts"))
             if text is None:
                 continue
+            if message.get("create_time") is None:
+                if not skip_undated:
+                    raise MissingTimestamp("visible message has no timestamp")
+                undated += 1
+                continue
             key = message.get("id") or node.get("id") or node.get("node_id") or node_id
             output.append(
                 _row(thread, role, text, _id(key, "message id"), _at(message.get("create_time")))
             )
             if len(output) > MAX_ROWS:
                 raise _fail("export exceeds the row limit")
-    return output
+    return output, undated
 
 
 def _main_turn(turn: dict) -> bool:
