@@ -39,7 +39,11 @@ def audit(store):
 
 def maintain(args):
     from .capture import private_path
-    from .projection import build
+
+    if args.qdrant:
+        from .qdrant import build
+    else:
+        from .projection import build
     from .relay import deliver
 
     project, *sources = scope(args.project, args.source)
@@ -50,7 +54,7 @@ def maintain(args):
     path = private_path(args.db)
     while True:
         report = {"errors": 0}
-        with Store(path) as store:
+        with Store(path, model_dir=args.model_dir, qdrant=args.qdrant) as store:
             if args.deliver:
                 report["delivery"] = {}
                 for source in sources:

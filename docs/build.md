@@ -99,6 +99,6 @@ A withdrawn head hides all its versions from these readers. The retained row sto
 
 ## 5. Expose the smallest useful interface
 
-[The CLI](../cortex/__main__.py) owns import, revise, withdraw and backup. [The MCP adapter](../cortex/mcp_server.py) dispatches just four read operations. Start a new subprocess for each client. Pin its project and sources before the first tool call. Then follow [the agent exercise](agents.md) and compare [two search strategies](hybrid.md).
+[The CLI](../cortex/__main__.py) owns import, revise, withdraw and backup. [The MCP adapter](../cortex/mcp_server.py) starts with four read operations and offers [optional archive and selected-thread tools](readers.md). Start a new subprocess for each client. Pin its project and sources before the first tool call. Then follow [the agent exercise](agents.md) and compare [two search strategies](hybrid.md).
 
 **Exercise** — Add a thread filter. Pass two conversations with the same source, key and words through a test. Verify that the eligible thread still fills the requested limit even if ten stronger hits belong to the other thread. This catches a common mistake where a program filters after ranking and limiting.

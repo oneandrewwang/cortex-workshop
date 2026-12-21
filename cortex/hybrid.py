@@ -5,6 +5,8 @@ from collections import defaultdict
 from functools import lru_cache
 from pathlib import Path
 
+from . import e5
+
 # These two files come from minishlab/potion-base-2M at the commit in
 # docs/hybrid.md. Load verified bytes directly. No hub or model download at runtime.
 FILES = {
@@ -15,8 +17,33 @@ MAX_CANDIDATES = 500
 MIN_SIMILARITY = 0.25
 
 
-@lru_cache(maxsize=1)
+def manifest_key(manifest: dict) -> str:
+    key = "|".join(f"{name}:{digest}" for name, digest in manifest.items())
+    if manifest is e5.FILES:
+        key += "|prefix-mean-512-v1"
+    return hashlib.sha256(key.encode()).hexdigest()
+
+
+def encode_query(folder: Path, query: str):
+    model = encoder(folder)
+    if isinstance(model, e5.MultilingualE5):
+        return model.encode([query], query=True)[0]
+    return model.encode([query])[0]
+
+
+def model_key(folder: Path) -> str:
+    return manifest_key(e5.FILES if (folder.expanduser() / "model.onnx").is_file() else FILES)
+
+
 def encoder(folder: Path):
+    return _load(folder, model_key(folder))
+
+
+@lru_cache(maxsize=1)
+def _load(folder: Path, key: str):
+    folder = folder.expanduser()
+    if key == manifest_key(e5.FILES):
+        return e5.MultilingualE5(folder)
     payload = {}
     for filename, expected in FILES.items():
         with (folder / filename).open("rb") as stream:
@@ -40,9 +67,11 @@ def encoder(folder: Path):
 def nearest(folder: Path, query: str, candidates: list[dict]) -> list[str]:
     """Use an exact scan for small scopes. Never embed another project's text."""
     model = encoder(folder)
-    vectors = model.encode([query, *(row["text"] for row in candidates)])
+    if not candidates:
+        return []
+    vectors = model.encode([row["text"] for row in candidates])
     # A dot product between normalized vectors is cosine similarity.
-    scores = vectors[1:] @ vectors[0]
+    scores = vectors @ encode_query(folder, query)
     ranked = sorted(zip(scores, candidates), key=lambda pair: (-pair[0], pair[1]["event_id"]))
     return [row["event_id"] for score, row in ranked if score >= MIN_SIMILARITY]
 

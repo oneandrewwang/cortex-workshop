@@ -1,0 +1,187 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#f6f4ed" />
+    <meta name="description" content="Search your Cortex Workshop conversation history." />
+    <link rel="icon" href="/icon.svg" type="image/svg+xml" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="stylesheet" href="/app.css" />
+    <script src="/app.js" defer></script>
+    <title>Cortex — Find your train of thought</title>
+  </head>
+  <body>
+    <div class="page-shell">
+      <header class="topbar">
+        <div class="brand">
+          <img src="/icon.svg" alt="" width="38" height="38" /><span
+            >cortex<span class="brand-dot">.</span></span
+          >
+        </div>
+        <div class="top-actions">
+          <span id="connection" class="connection" role="status">Locked</span
+          ><button id="health-button" class="quiet-button" type="button" hidden>
+            System health</button
+          ><button id="lock-button" class="quiet-button" type="button" hidden>
+            Lock <span aria-hidden="true">↗</span>
+          </button>
+        </div>
+      </header>
+
+      <main>
+        <section id="unlock-view" class="unlock-view" aria-labelledby="unlock-title">
+          <div class="eyebrow"><span class="eyebrow-line"></span> PRIVATE WORKSPACE</div>
+          <h1 id="unlock-title">Find your train<br />of thought<span class="period">.</span></h1>
+          <p class="lede">A quieter place to find the conversation that mattered.</p>
+          <form id="key-form" class="key-card" method="post">
+            <label for="api-key">Access key</label>
+            <div class="key-row">
+              <input
+                id="api-key"
+                type="password"
+                autocomplete="off"
+                spellcheck="false"
+                required
+                placeholder="Enter your key"
+              /><button class="primary-button" type="submit">
+                Unlock <span aria-hidden="true">→</span>
+              </button>
+            </div>
+            <p id="key-error" class="form-message" role="alert" hidden></p>
+            <p class="card-note">
+              Your key stays in this tab’s memory and disappears when you lock or close it.
+            </p>
+          </form>
+        </section>
+
+        <section id="workspace" class="workspace" hidden aria-labelledby="search-title">
+          <div class="intro">
+            <div class="eyebrow">
+              <span class="eyebrow-line"></span> CORTEX WORKSHOP <span id="project-name"></span>
+            </div>
+            <h1 id="search-title">Find your train<br />of thought<span class="period">.</span></h1>
+            <p class="lede">Search the moments, ideas, and threads you want to return to.</p>
+          </div>
+          <div class="search-card">
+            <form id="search-form" role="search" method="post">
+              <label for="query" class="field-label">SEARCH YOUR CONVERSATIONS</label>
+              <div class="search-input-row">
+                <span class="search-glyph" aria-hidden="true">⌕</span
+                ><input
+                  id="query"
+                  name="query"
+                  type="search"
+                  autocomplete="off"
+                  placeholder="What are you looking for?"
+                  required
+                /><kbd>⌘ K</kbd
+                ><button class="primary-button" type="submit">
+                  Search <span aria-hidden="true">→</span>
+                </button>
+              </div>
+              <div class="filters">
+                <label class="source-field" for="source"
+                  >Source
+                  <select id="source" name="source">
+                    <option value="">All sources</option>
+                  </select></label
+                >
+                <fieldset class="mode-field">
+                  <legend>Search mode</legend>
+                  <label
+                    ><input type="radio" name="mode" value="hybrid" checked /><span
+                      >Meaning + text</span
+                    ></label
+                  ><label
+                    ><input type="radio" name="mode" value="text" /><span>Text only</span></label
+                  >
+                </fieldset>
+                <label id="history-control" class="history-field" hidden
+                  ><input id="history" type="checkbox" /><span
+                    >History <strong id="history-state">OFF</strong></span
+                  ></label
+                >
+              </div>
+            </form>
+            <div class="coverage" id="coverage" aria-live="polite"></div>
+            <p id="scope-note" class="scope-note">
+              History OFF searches current records. Turn it on to search the separate archive.
+            </p>
+          </div>
+
+          <div id="content-grid" class="content-grid">
+            <section class="results-pane" aria-labelledby="results-heading">
+              <div class="section-heading">
+                <div>
+                  <span class="section-kicker">SEARCH SCOPE</span>
+                  <h2 id="results-heading">Search results</h2>
+                </div>
+                <span id="result-count" class="result-count"></span>
+              </div>
+              <p id="result-meta" class="result-meta" aria-live="polite"></p>
+              <div id="results" class="results" aria-live="polite">
+                <div class="empty-state">
+                  <span class="empty-mark" aria-hidden="true">✳</span>
+                  <h3>A thought is waiting to be found.</h3>
+                  <p>Enter a phrase above to explore your conversations.</p>
+                </div>
+              </div>
+            </section>
+            <section id="reader" class="reader" aria-labelledby="reader-heading" hidden>
+              <div class="reader-top">
+                <button id="reader-back" class="quiet-button back-button" type="button">
+                  ← Results</button
+                ><span class="section-kicker">TRANSCRIPT</span
+                ><button
+                  id="reader-close"
+                  class="icon-button"
+                  type="button"
+                  aria-label="Close transcript"
+                >
+                  ×
+                </button>
+              </div>
+              <h2 id="reader-heading">Conversation</h2>
+              <p id="reader-meta" class="reader-meta"></p>
+              <div class="reader-actions">
+                <button id="copy-citation" class="quiet-button" type="button">Copy citation</button
+                ><span id="copy-feedback" role="status"></span>
+              </div>
+              <div id="reader-messages" class="reader-messages"></div>
+              <div class="pagination">
+                <button id="previous-page" type="button" class="quiet-button" disabled>
+                  ← Earlier</button
+                ><span id="page-position"></span
+                ><button id="next-page" type="button" class="quiet-button" disabled>Later →</button>
+              </div>
+            </section>
+          </div>
+        </section>
+      </main>
+      <footer>
+        <span>cortex / workshop</span><span>Results retain their source and exact revision.</span>
+      </footer>
+    </div>
+
+    <dialog id="health-dialog" aria-labelledby="health-title">
+      <div class="dialog-head">
+        <div>
+          <span class="section-kicker">ON DEMAND</span>
+          <h2 id="health-title">System health</h2>
+        </div>
+        <button
+          id="health-close"
+          class="icon-button"
+          type="button"
+          aria-label="Close system health"
+        >
+          ×
+        </button>
+      </div>
+      <p id="health-summary" role="status"></p>
+      <div id="health-sources"></div>
+      <p class="card-note">Checked only when you open this panel.</p>
+    </dialog>
+  </body>
+</html>

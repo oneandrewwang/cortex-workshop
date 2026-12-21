@@ -50,8 +50,16 @@ def _reserve(path: Path) -> None:
 
 
 class Store:
-    def __init__(self, path: Path, *, readonly: bool = False, model_dir: Path | None = None):
+    def __init__(
+        self,
+        path: Path,
+        *,
+        readonly: bool = False,
+        model_dir: Path | None = None,
+        qdrant: str | None = None,
+    ):
         self.model_dir = model_dir
+        self.qdrant = qdrant
         path = Path(path).expanduser().absolute()
         if not readonly and not path.exists():
             try:
@@ -190,6 +198,7 @@ class Store:
         # Keep both rankings on one SQLite snapshot. Small-scope encoding
         # can happen outside the transaction after copying the candidate rows.
         projected = None
+        candidates = []
         size = hybrid.MAX_CANDIDATES if self.model_dir else limit
         join = "JOIN words ON words.rowid=r.id"
         lexical_view = VISIBLE.format(extra_join=join, marks=",".join("?" for _ in params[1:]))
@@ -203,12 +212,16 @@ class Store:
                 (*params, expression(query), max(size, limit)),
             ).fetchall()
             if self.model_dir:
-                candidates = self.db.execute(
-                    f"SELECT {COLUMNS} {visible} AND r.id=h.active LIMIT ?",
-                    (*params, size + 1),
-                ).fetchall()
-                if len(candidates) > size:
-                    from .projection import rank
+                if not self.qdrant:
+                    candidates = self.db.execute(
+                        f"SELECT {COLUMNS} {visible} AND r.id=h.active LIMIT ?",
+                        (*params, size + 1),
+                    ).fetchall()
+                if self.qdrant or len(candidates) > size:
+                    if self.qdrant:
+                        from .qdrant import rank
+                    else:
+                        from .projection import rank
 
                     try:
                         projected = rank(self, self.model_dir, project, sources, query)
@@ -228,8 +241,10 @@ class Store:
         for hit in hits:
             del hit["total"]
         ranking = "fts5"
-        if self.model_dir and len(candidates) > size:
+        if self.model_dir and (self.qdrant or len(candidates) > size):
             ranking = "fts5 (scope exceeds scan limit, projection unavailable)"
+            if self.qdrant:
+                ranking = "fts5 (qdrant unavailable or incomplete)"
             if projected is not None:
                 # The projection contributes its best 50 candidates. Count
                 # lexical matches outside the shortlist only once.
@@ -239,7 +254,7 @@ class Store:
                 hits = [by_id[key] for key in hybrid.fuse(lexical, dense)]
                 if dense:
                     total += len(dense) - overlap
-                ranking = "fts5+projected-rrf"
+                ranking = "fts5+qdrant-rrf" if self.qdrant else "fts5+projected-rrf"
         elif self.model_dir:
             by_id = {row["event_id"]: dict(row) for row in candidates}
             try:

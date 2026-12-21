@@ -26,3 +26,18 @@ jobs:
       - run: .venv/bin/python -m examples.two_agents
       - run: .venv/bin/python -m examples.automatic
       - run: .venv/bin/python -m examples.evaluate
+      - name: Verify real Qdrant indexing and offline recovery with synthetic data
+        if: matrix.python == '3.12'
+        shell: bash
+        run: |
+          set -euo pipefail
+          lab="$(mktemp -d)"
+          base=https://github.com/qdrant/qdrant/releases/download/v1.20.1
+          curl -qfsSL --proto '=https' --retry 3 "$base/qdrant-x86_64-unknown-linux-gnu.tar.gz" -o "$lab/q.tar.gz"
+          echo "bf0b7d2ce2e0608ceecc135e6803133849385ad317226c2749fdb2c126b63cf6  $lab/q.tar.gz" | sha256sum -c -
+          tar -xzf "$lab/q.tar.gz" -C "$lab" qdrant
+          base=https://huggingface.co/minishlab/potion-base-2M/resolve/389b9f64be5aa4ae7a6bc6fe95ef20ce485ae5da
+          for file in model.safetensors tokenizer.json; do
+            curl -qfsSL --proto '=https' --retry 3 --max-filesize 8000000 "$base/$file" -o "$lab/$file"
+          done
+          .venv/bin/python -m examples.vector_lab --binary "$lab/qdrant" --model-dir "$lab"

@@ -7,7 +7,6 @@ current head, so a correction or withdrawal cannot leave an old vector visible.
 
 from __future__ import annotations
 
-import hashlib
 import heapq
 import math
 import sqlite3
@@ -29,16 +28,7 @@ CREATE TABLE IF NOT EXISTS cortex_vectors (
 CREATE INDEX IF NOT EXISTS cortex_vectors_model ON cortex_vectors(model_key);
 """
 
-MODEL_KEY = hashlib.sha256(
-    "|".join(f"{name}:{digest}" for name, digest in hybrid.FILES.items()).encode()
-).hexdigest()
-
-
-def _vector_key() -> str:
-    # ``encoder`` verifies the bytes against these fixed digests.  Keeping the
-    # key derived from the same manifest makes a changed model refuse to mix
-    # vectors with this projection.
-    return MODEL_KEY
+MODEL_KEY = hybrid.manifest_key(hybrid.FILES)  # Original Potion index identity.
 
 
 def _matrix(model_dir: Path, texts: list[str]):
@@ -104,7 +94,7 @@ def build(
         raise ValueError("batch must be from 1 to 2048")
     project, *sources = scope(project, sources)
     database = Path(model_dir).expanduser()
-    key = _vector_key()
+    key = hybrid.model_key(model_dir)
     # Load and verify the model before changing the database schema.
     hybrid.encoder(database)
     _ensure_schema(store.db)
@@ -163,7 +153,7 @@ def rank(
     if type(limit) is not int or not 1 <= limit <= 50:
         raise ValueError("limit must be from 1 to 50")
     project, *sources = scope(project, sources)
-    key = _vector_key()
+    key = hybrid.model_key(model_dir)
     table = store.db.execute(
         "SELECT 1 FROM sqlite_master WHERE type='table' AND name='cortex_vectors'"
     ).fetchone()
@@ -174,7 +164,7 @@ def rank(
         return None
     if current == 0:
         return []
-    query_vector = _matrix(Path(model_dir).expanduser(), [query])[0]
+    query_vector = hybrid.encode_query(Path(model_dir).expanduser(), query)
     rows = store.db.execute(
         f"""SELECT r.event_id, r.revision, v.dimension, v.vector
         FROM revisions r JOIN heads h ON h.active=r.id

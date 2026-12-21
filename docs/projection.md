@@ -4,8 +4,7 @@ The basic search path uses SQLite FTS5. That is a good first step because the
 database is inspectable and the lexical index is built as messages arrive. A
 larger project can add the optional projection in `cortex/projection.py`.
 It stores normalized vectors in the same SQLite file, using the pinned local
-Potion model already described in `docs/hybrid.md`. There is no Qdrant service
-and there is no model download during a projection run.
+Potion model already described in `docs/hybrid.md`. This path runs without a vector service or network download. For a service-backed index see [Qdrant](qdrant.md).
 
 First [prepare the model](hybrid.md) and set `DB` to your existing database. Then build a bounded batch from the repository root.
 

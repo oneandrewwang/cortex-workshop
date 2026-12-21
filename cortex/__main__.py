@@ -14,6 +14,8 @@ def parse_args():
     parser = argparse.ArgumentParser(description="Share cited history across agents.")
     parser.add_argument("--db", type=Path, required=True, help="private SQLite file")
     parser.add_argument("--model-dir", type=Path, help="optional verified local embedding files")
+    parser.add_argument("--qdrant", help="use a dedicated http://127.0.0.1:PORT vector service")
+    parser.add_argument("--archive", type=Path, help="separate history database for web or serve")
     commands = parser.add_subparsers(dest="command", required=True)
 
     def reader(name, help_text):
@@ -32,12 +34,18 @@ def parse_args():
     worker.add_argument("--batch", type=int, default=128)
     worker.add_argument("--once", action="store_true")
     reader("status", "count current records per source")
-    reader("serve", "serve four read-only MCP tools over stdio")
+    mcp = reader("serve", "serve scoped read-only MCP tools over stdio")
+    mcp.add_argument(
+        "--selected-thread", help="enable tools restricted to this thread and one source"
+    )
+    web = reader("web", "run a read-only search UI on loopback")
+    web.add_argument("--port", type=int, default=8765)
     search = reader("search", "rank matching events")
     search.add_argument("query")
     search.add_argument("--limit", type=int, default=5)
     context = reader("context", "pack a cited brief")
     context.add_argument("query")
+    context.add_argument("--version", type=int, choices=[1, 2], default=1)
     context.add_argument("--budget", type=int, default=2400, help="UTF-8 bytes")
     evidence = reader("evidence", "read an exact revision")
     ingest = commands.add_parser(
@@ -57,6 +65,24 @@ def parse_args():
 
 def run(args):
     command = args.command
+    if args.qdrant is not None:
+        import re
+
+        if (
+            not args.model_dir
+            or not re.fullmatch(r"http://127\.0\.0\.1:[0-9]{1,5}/?", args.qdrant)
+            or not 1 <= int(args.qdrant.rstrip("/").split(":")[-1]) <= 65535
+        ):
+            raise ValueError("--qdrant requires --model-dir and http://127.0.0.1:PORT")
+    if args.archive:
+        if command not in ("serve", "web"):
+            raise ValueError(
+                "--archive is for serve and web. Use python -m cortex.history for history queries"
+            )
+        from .history import Archive
+
+        with Archive(args.archive, readonly=True):
+            pass
     if command in ("enroll", "watch", "hook", "receive", "deliver", "health", "recipe"):
         from . import collector
 
@@ -71,11 +97,14 @@ def run(args):
 
         return maintain(args)
     if command == "project":
-        from .projection import build
+        if args.qdrant:
+            from .qdrant import build
+        else:
+            from .projection import build
 
         if not args.model_dir or not args.db.expanduser().is_file():
             raise ValueError("project requires an existing database and --model-dir")
-        with Store(args.db) as store:
+        with Store(args.db, model_dir=args.model_dir, qdrant=args.qdrant) as store:
             return build(store, args.model_dir, args.project, args.source, args.batch)
     if command in ("ingest", "revise"):
         if args.file == "-":
@@ -97,7 +126,7 @@ def run(args):
                 return store.revise(args.event_id, args.revision, batch[0])
             return store.withdraw(args.event_id, args.revision)
 
-    with Store(args.db, readonly=True, model_dir=args.model_dir) as store:
+    with Store(args.db, readonly=True, model_dir=args.model_dir, qdrant=args.qdrant) as store:
         if command == "audit":
             from .operations import audit
 
@@ -110,14 +139,31 @@ def run(args):
         if command == "search":
             return store.search(project, sources, args.query, args.limit)
         if command == "context":
+            if args.version == 2:
+                from .continuity import handoff
+
+                return handoff(store, project, sources, args.query, args.budget)
             return store.context(project, sources, args.query, args.budget)
         if command == "evidence":
             return store.evidence(project, sources, args.event_id, args.revision)
 
     # Close the startup check before starting the long-lived process.
-    from .mcp_server import serve
+    if command == "web":
+        from .search_server import run_web
 
-    serve(args.db, project, sources, args.model_dir)
+        run_web(args.db, project, sources, args.model_dir, args.qdrant, args.archive, args.port)
+    else:
+        from .mcp_server import serve
+
+        serve(
+            args.db,
+            project,
+            sources,
+            args.model_dir,
+            qdrant=args.qdrant,
+            archive=args.archive,
+            selected_thread=args.selected_thread,
+        )
 
 
 def main():

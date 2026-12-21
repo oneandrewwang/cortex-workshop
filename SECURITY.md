@@ -12,3 +12,10 @@ This workshop assumes one trusted operator and a private operating-system accoun
 - **Protect availability.** Use trusted SQLite files. Input and output bounds limit individual requests. They don't turn this into a hardened multi-tenant service. No public HTTP server, identity system or abuse protection is included.
 
 If something sensitive was captured, stop sharing that database, identify affected copies and treat exposed credentials as compromised. Never post actual transcripts or secret values in an issue. Use private vulnerability reporting if the repository offers it. Otherwise request a private reporting channel without publishing exploit details.
+
+## The full workshop
+
+- Keep the [reader](docs/search.md) on loopback. The generated access key protects the web API only. Anyone with the key can read its configured sources and any enabled archive. Don't share terminal scrollback, screen recordings, clipboard contents or real query results. Restart the reader to revoke the key.
+- [Qdrant](docs/qdrant.md) is a private derivative of your data. The local teaching setup has no Qdrant authentication. Use a single-user machine with trusted local processes, no public ports, a host firewall and protected volumes. The UI key gives no protection to the vector port. Check [Qdrant security](https://qdrant.tech/documentation/security/) and [Docker port publishing](https://docs.docker.com/engine/network/port-publishing/) before deploying.
+- [Archive import](docs/history.md) assumes prior review. It stores visible text, native identifiers and provenance. It bypasses automatic capture holds. The optional original bytes can include everything in the input, even fields the parser skipped. Keep each archive and its snapshots outside the checkout. Withdrawal on one path does not withdraw evidence from a different file or erase embeddings, backups or superseded revisions.
+- Health reports include source labels, counters and timing. Limit who can read metrics. Scope names are part of the data. Keep your private names out of public issues and examples.

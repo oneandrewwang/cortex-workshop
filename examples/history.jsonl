@@ -1,0 +1,2 @@
+{"project":"sky","source":"planner","thread":"early-design","key":"prototype","role":"user","at":"2024-10-05T09:10:00Z","text":"The brass prototype jammed in the rain. Could a camera detect storms before the first drops?"}
+{"project":"sky","source":"planner","thread":"early-design","key":"idea","role":"assistant","at":"2024-10-05T09:12:00Z","text":"Try an optical rain sensor alongside the camera. Measure how often each closes the dome under a dry, overcast sky."}

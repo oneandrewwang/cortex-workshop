@@ -24,3 +24,10 @@ __pycache__/
 !/examples/openclaw/HOOK.md
 !/examples/openclaw/handler.js
 !/examples/openclaw/package.json
+!/cortex/web/index.html
+!/cortex/web/app.css
+!/cortex/web/app.js
+!/cortex/web/icon.svg
+!/cortex/web/manifest.webmanifest
+!/deploy/compose.yaml
+!/examples/history.jsonl

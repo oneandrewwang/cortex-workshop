@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Cortex">
+  <rect width="64" height="64" rx="16" fill="#24483e"/>
+  <circle cx="32" cy="32" r="23" fill="none" stroke="#adc4ae" stroke-width=".9" opacity=".75"/>
+  <ellipse cx="32" cy="32" rx="27" ry="13" fill="none" stroke="#adc4ae" stroke-width=".9" opacity=".7" transform="rotate(-34 32 32)"/>
+  <circle cx="52" cy="20" r="2" fill="#e5c994"/>
+  <text x="31.5" y="45" text-anchor="middle" fill="#f8f5eb" font-family="Georgia,serif" font-size="43" font-style="italic">c</text>
+</svg>

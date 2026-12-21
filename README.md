@@ -1,6 +1,10 @@
 # Cortex Workshop
 
-**Build one local memory for all your agents.** Start with eight fictional messages and a SQLite file. Finish with two independent agent clients that can find a decision, quote the exact message behind it and tell you what still needs checking.
+**Build one local memory for all your agents.** I’ll take you from eight fictional messages to automatic capture, multilingual search with Qdrant, a separate historical archive, monitoring and a web reader. Each agent can quote the exact evidence behind a decision.
+
+**[Build the full system →](docs/full-stack.md)** · [Try the search UI](docs/search.md) · [Connect a new agent](docs/automatic.md)
+
+I recommend hosting locally. You can also [run it on a DigitalOcean Droplet](docs/hosting.md#optional-droplet) with SSH access.
 
 > **Try this question**
 >
@@ -35,6 +39,14 @@ python -m cortex --db "$DB" context 'dome rain sensor' \
 
 With a fresh database you'll see five whole messages and `"omitted": 2`. The poster discussion didn't match. Two other messages matched but didn't fit. Try a budget of 256 and watch what happens to the count.
 
+## Search the conversations yourself
+
+```sh
+python -m cortex --db "$DB" web --project sky --source planner --source builder
+```
+
+Open [the local reader](http://127.0.0.1:8765/) and enter the temporary key from your terminal. Search for `camera` and open a result to see the thread. Stop with Ctrl+C. The [full walkthrough](docs/full-stack.md) adds meaning search, an explicit History switch and a health check you can repeat.
+
 ## Let the agents write their own handoffs
 
 Once you trust the local lab, try the entire capture path with simulated callbacks. You don't need real chat history, API keys, agent accounts or a server.
@@ -65,10 +77,13 @@ flowchart LR
   R -->|Visible messages| S[(SQLite revisions)]
   S --> C[Current messages in scope]
   C --> F[FTS5]
-  C -. optional .-> V[Local vectors]
+  C -. optional .-> V[E5 and Qdrant or local vectors]
   F --> H[Rank and fit citations]
   V --> H
-  H --> M[Read-only MCP or CLI]
+  H --> M[Read-only MCP, CLI and web]
+  A[(Separate archive)] -->|Explicit history request| M
+  S --> N[Health checks]
+  V --> N
   S -->|Check an exact revision| M
 ```
 
@@ -79,6 +94,11 @@ flowchart LR
 | 3 · Retrieve | Put an upper bound on prompt size | [retrieval.py](cortex/retrieval.py) |
 | 4 · Connect | Give two agents different views of one database | [mcp_server.py](cortex/mcp_server.py) |
 | 5 · Compare | Find “restart” with “reboot” and measure a false positive | [hybrid.py](cortex/hybrid.py) |
+| 6 · Index | [Build and recover a local Qdrant index](docs/qdrant.md) | [qdrant.py](cortex/qdrant.py) |
+| 7 · Archive | [Trace an old quote to the input file](docs/history.md) | [history.py](cortex/history.py) |
+| 8 · Monitor | [Check capture, retrieval and backup health](docs/monitoring.md) | [monitor.py](cortex/monitor.py) |
+| 9 · Read | [Follow citations through a paged transcript](docs/search.md) | [search_server.py](cortex/search_server.py) |
+| 10 · Continue | [Build a focused handoff](docs/continuity.md) | [continuity.py](cortex/continuity.py) |
 
 ## Connect two clients
 
@@ -106,6 +126,6 @@ The [agent guide](docs/agents.md) covers Codex, Claude Code, generic stdio clien
 
 Read the [privacy and trust boundaries](SECURITY.md). Automatic capture saves future visible text from enrolled clients. Turn off capture before discussing private material. Review exports before supplying them. A connected cloud agent can still send retrieved text to its provider. A stored message never authorizes an action.
 
-This is a teaching implementation for one trusted operator. It uses plaintext SQLite, explicit corrections and optional local embeddings. It retains normalized evidence. Raw provider archives, multi-user isolation and a distributed vector service are outside this build.
+This teaching implementation assumes one trusted operator. SQLite contains plaintext, vectors are sensitive and archival raw-byte retention is opt-in. Start with fictional data. The [reader guide](docs/readers.md) explains which of the ten read tools you can enable. The workshop includes no personal agent configuration or production data.
 
 [MIT license](LICENSE) · [Test and contribute](CONTRIBUTING.md)
