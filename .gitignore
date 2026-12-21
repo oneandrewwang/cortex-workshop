@@ -31,3 +31,5 @@ __pycache__/
 !/cortex/web/manifest.webmanifest
 !/deploy/compose.yaml
 !/examples/history.jsonl
+!/deploy/check-compose.sh
+!/deploy/check-ssh.sh

@@ -58,6 +58,43 @@ def _visible_event(payload: dict[str, Any]) -> bool:
     )
 
 
+# A T3-initiated turn can arrive with application instructions before the
+# prompt and a machine description after it. Neither belongs in a memory.
+_TOOL_NOTICE = (
+    "[T3 Code: this message came through T3 Code's tools, not from the user typing in this chat.]"
+)
+
+
+def _prompt(text: str) -> str:
+    if text.startswith("<t3_code_instructions>"):
+        _, end, text = text.partition("</t3_code_instructions>")
+        if not end:
+            raise ValueError("incomplete host instructions")
+        text = text.strip()
+        if not text.startswith("<user_request>"):
+            raise ValueError("missing host request")
+    if text.startswith("<user_request>") and "<runtime_info>" in text:
+        request, end, runtime = text.partition("</user_request>")
+        if (
+            not end
+            or not runtime.strip().startswith("<runtime_info>")
+            or not runtime.endswith("</runtime_info>")
+            or "<user_request>" in request[len("<user_request>") :]
+            or "<runtime_info>" in request
+            or "</user_request>" in runtime
+        ):
+            raise ValueError("ambiguous host request")
+        text = request.removeprefix("<user_request>").strip()
+    elif text.startswith("<user_request>") and text.endswith("</user_request>"):
+        text = text.removeprefix("<user_request>").removesuffix("</user_request>").strip()
+    elif text.startswith("<user_request>"):
+        raise ValueError("incomplete host request")
+    text = text.removeprefix(_TOOL_NOTICE).strip()
+    if not text or text.startswith(("<t3_code_instructions>", "<runtime_info>")):
+        raise ValueError("missing visible prompt")
+    return text
+
+
 def _result(
     thread: str | None, role: str, text: str | None, key: str | None, at: str | None
 ) -> dict[str, Any] | None:
@@ -140,8 +177,10 @@ def _cursor(payload: dict[str, Any]) -> dict[str, Any] | None:
 def _antigravity(payload: dict[str, Any]) -> dict[str, Any] | None:
     event = _string(payload, "hookEventName") or _string(payload, "hook_event_name")
     thread = _string(payload, "conversationId") or _string(payload, "conversation_id")
-    if payload.get("rootConversationId", thread) != thread:
-        return None
+    for name in ("rootConversationId", "root_conversation_id"):
+        root = payload.get(name)
+        if root is not None and (not isinstance(root, str) or root.strip() not in ("", thread)):
+            return None
     # An invocation number is not a stable message ID. Model loops can
     # repeat lastUserInput across several iterations of the same turn.
     key = None
@@ -168,4 +207,7 @@ def parse(adapter: str, payload: dict[str, Any]) -> dict[str, Any] | None:
         "cursor": _cursor,
         "antigravity": _antigravity,
     }[adapter]
-    return parser(payload)
+    event = parser(payload)
+    if event and event["role"] == "user" and adapter in ("claude", "antigravity"):
+        event["text"] = _prompt(event["text"])
+    return event

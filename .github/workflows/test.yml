@@ -41,3 +41,31 @@ jobs:
             curl -qfsSL --proto '=https' --retry 3 --max-filesize 8000000 "$base/$file" -o "$lab/$file"
           done
           .venv/bin/python -m examples.vector_lab --binary "$lab/qdrant" --model-dir "$lab"
+
+  integration:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        lab: [compose, ssh, browser]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.10.10"
+          enable-cache: false
+      - run: uv sync --locked --all-extras --group browser --python 3.12
+      - name: Index, stop and recover on Docker Compose
+        if: matrix.lab == 'compose'
+        run: bash deploy/check-compose.sh
+      - name: Exercise the server guide on isolated Ubuntu with OpenSSH
+        if: matrix.lab == 'ssh'
+        run: bash deploy/check-ssh.sh
+      - name: Search in Firefox at desktop and phone widths
+        if: matrix.lab == 'browser'
+        run: |
+          .venv/bin/python -m playwright install --with-deps firefox
+          .venv/bin/python -m examples.browser_lab

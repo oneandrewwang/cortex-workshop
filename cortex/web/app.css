@@ -766,3 +766,31 @@ dialog::backdrop {
   font-size: 0.85rem;
 }
 .passage-controls button { padding: 0.35rem 0.6rem; }
+
+/* Long revision hashes, source names and conversation IDs must fit a phone. */
+.reader-meta,
+.reader h2,
+.result,
+.eyebrow,
+.health-row {
+  overflow-wrap: anywhere;
+}
+@media (max-width: 640px) {
+  .content-grid.with-reader {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .topbar {
+    height: auto;
+    min-height: 76px;
+    flex-wrap: wrap;
+    gap: 8px;
+    padding: 12px 0;
+  }
+  .top-actions {
+    flex-wrap: wrap;
+  }
+  .mode-field {
+    flex-wrap: wrap;
+    min-width: 0;
+  }
+}

@@ -63,7 +63,7 @@
 
   function isLocalHostname(hostname) {
     const host = String(hostname || '').toLowerCase();
-    return host === 'localhost' || host === '127.0.0.1' || host === '::1' || host === '[::1]';
+    return host === 'localhost' || host === '127.0.0.1';
   }
   function isSecureOrigin() {
     return window.location.protocol === 'https:' || isLocalHostname(window.location.hostname);
@@ -124,7 +124,7 @@
   function terms(query) {
     return [
       ...new Set(
-        (String(query || '').toLocaleLowerCase().match(/[\p{L}\p{N}]+/gu) || []).filter(
+        (String(query || '').match(/[\p{L}\p{N}]+/gu) || []).filter(
           (part) => part.length > 1,
         ),
       ),
@@ -140,30 +140,18 @@
       element.textContent = source;
       return;
     }
-    const lower = source.toLocaleLowerCase();
+    // Only letters and numbers reach this pattern. Match the original text
+    // so a case mapping that expands one character cannot move later spans.
+    const pattern = new RegExp(needles.join('|'), 'giu');
     let from = 0, marks = 0;
-    while (from < source.length) {
-      if (marks++ >= 100) {
-        element.append(document.createTextNode(source.slice(from)));
-        break;
-      }
-      let best = -1,
-        length = 0;
-      for (const word of needles) {
-        const index = lower.indexOf(word, from);
-        if (index >= 0 && (best < 0 || index < best)) {
-          best = index;
-          length = word.length;
-        }
-      }
-      if (best < 0) {
-        element.append(document.createTextNode(source.slice(from)));
-        break;
-      }
-      if (best > from) element.append(document.createTextNode(source.slice(from, best)));
-      element.append(node('mark', '', source.slice(best, best + length)));
-      from = best + length;
+    for (const match of source.matchAll(pattern)) {
+      if (marks++ >= 100) break;
+      if (match.index > from)
+        element.append(document.createTextNode(source.slice(from, match.index)));
+      element.append(node('mark', '', match[0]));
+      from = match.index + match[0].length;
     }
+    element.append(document.createTextNode(source.slice(from)));
   }
   function messageState(container, title, description, error = false, action = null) {
     clear(container);
