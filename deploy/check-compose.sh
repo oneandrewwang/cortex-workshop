@@ -5,6 +5,12 @@ umask 077
 [[ ${GITHUB_ACTIONS:-} == true && ${RUNNER_ENVIRONMENT:-} == github-hosted ]]
 lab=$(mktemp -d)
 py="$PWD/.venv/bin/python"
+# Reuse one checksum-verified download for both integrations. Concurrent
+# anonymous downloads of identical weights can hit shared runner rate limits.
+"$py" -m examples.fetch potion "$lab/model"
+"$py" -m examples.fetch qdrant "$lab/native"
+"$py" -m examples.vector_lab --binary "$lab/native/qdrant" --model-dir "$lab/model"
+
 server=http://127.0.0.1:6333
 compose=(docker compose -p "workshop-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" -f deploy/compose.yaml)
 ready() {
@@ -19,7 +25,6 @@ import json, sys
 assert json.load(sys.stdin) == {"6333/tcp": [{"HostIp":"127.0.0.1","HostPort":"6333"}]}'
 ready
 echo "Verified loopback HTTP only and Qdrant readiness"
-"$py" -m examples.fetch potion "$lab/model"
 "$py" - "$lab" "$server" <<'PY'
 import sys
 from pathlib import Path

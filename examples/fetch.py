@@ -66,7 +66,9 @@ def verified_download(url, output, expected, limit):
             "--proto-redir",
             "=https",
             "--retry",
-            "3",
+            "7",
+            "--retry-max-time",
+            "150",
             "--max-filesize",
             str(limit),
             url,
@@ -132,7 +134,7 @@ def main():
     except ValueError as error:
         parser.exit(1, str(error) + "\n")
     except subprocess.CalledProcessError:
-        parser.exit(1, "Download failed. Check connectivity and retry.\n")
+        parser.exit(1, "Download failed. Check connectivity. For HTTP 429, wait before retrying.\n")
     except (OSError, tarfile.TarError, KeyError):
         parser.exit(1, "Check curl, the parent directory, free space and the release archive.\n")
 
