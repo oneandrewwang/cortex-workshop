@@ -33,3 +33,4 @@ __pycache__/
 !/examples/history.jsonl
 !/deploy/check-compose.sh
 !/deploy/check-ssh.sh
+!/examples/t3-hook.sh

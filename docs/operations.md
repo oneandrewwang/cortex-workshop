@@ -4,6 +4,8 @@ Start with [two local sources](automatic.md). The writer is an event handler. A 
 
 ## Check the whole chain
 
+For [T3 chat capture](t3.md), add `--t3 SOURCE PROJECT_UUID` to the existing maintenance job to catch up before indexing. The completion hook also works on its own.
+
 From the workshop root, point these commands at the same file your enrolled agent uses.
 
 ```sh

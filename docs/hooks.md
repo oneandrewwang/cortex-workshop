@@ -78,6 +78,8 @@ Check the installed client's configuration UI and send a synthetic prompt after 
 
 ### Check a T3 Code project
 
+For ordinary T3 conversations I recommend [one project enrollment for both sides](t3.md). It uses the provider completion event to read the final answer from T3. Use the following direct provider hooks only if you want their narrower event streams. Never register both writers for the same conversations.
+
 Install the recipe in a new disposable project on the machine **running the provider**. Start a new thread. For Claude Code check both prompt and completion. The native Antigravity command hook exposes the prompt only. For a runner that can observe a completed turn, try the [live T3 example](automatic.md#try-a-real-t3-code-turn). A hold therefore needs an explicit resume. The adapters strip recognized T3 instruction and runtime wrappers from visible prompts. A tool can submit a prompt, so the stored role cannot establish who typed it. Check a new synthetic turn after each client upgrade. If a recognized envelope is damaged, the adapter treats it as a thread hold so that an ambiguous privacy command cannot expose later messages. Verify the client format before resuming. Earlier imports stay unchanged. If your own data already contains injected instructions, review and correct those records and every exported copy separately.
 
 After any update, send a unique word and request a *different* reply word assembled from two fragments. Search each word and check the result role, original text and citation. Test `/cortex once` with a fictional prompt, verify the absence of the private words and resume the thread before sending a new marker. Use a separate source for each provider.

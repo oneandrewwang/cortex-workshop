@@ -53,7 +53,7 @@ The [workflow](../.github/workflows/test.yml) runs three more exercises on fresh
 | [Isolated Ubuntu and SSH](../deploy/check-ssh.sh) | A fresh learner account, archive transfer, remote MCP, authenticated HTTP forwarding, a restricted writer and identical citations at both ends |
 | [Firefox](search.md#run-a-real-browser-check) | Desktop and narrow-screen behavior with disposable databases |
 
-The two shell scripts are for hosted CI. The Ubuntu container runs a real SSH server with temporary keys. Provider provisioning, firewall configuration, billing and public networking are outside this check. The optional [live T3 test](automatic.md#try-a-real-t3-code-turn) requires the operator's own provider and runs separately from CI.
+The two shell scripts are for hosted CI. The Ubuntu container runs a real SSH server with temporary keys. Provider provisioning, firewall configuration, billing and public networking are outside this check. The [automatic T3 capture guide](t3.md) includes a live two-sided check. Its [fixture tests](../tests/test_t3.py) run without a T3 account. The optional [live T3 test](automatic.md#try-a-real-t3-code-turn) requires the operator's own provider and runs separately from CI.
 
 ## Where your installation will differ
 

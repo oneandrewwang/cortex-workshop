@@ -366,7 +366,18 @@ def succeeded(store, project, source):
     return _state(store, project, source, None)
 
 
-def capture(store, project, source, adapter, items, file_digest=None, name_hash=None, ignored=0):
+def capture(
+    store,
+    project,
+    source,
+    adapter,
+    items,
+    file_digest=None,
+    name_hash=None,
+    ignored=0,
+    *,
+    checkpoint=None,
+):
     """Commit the privacy state, accepted revisions and delivery receipts together."""
     db = store.db
     received = now()
@@ -397,6 +408,8 @@ def capture(store, project, source, adapter, items, file_digest=None, name_hash=
                 source,
             ),
         )
+        if checkpoint is not None:
+            checkpoint(db)
         if counts["retries"]:
             db.execute(
                 "INSERT OR IGNORE INTO feed_state(project,source) VALUES (?,?)", (project, source)
@@ -442,6 +455,13 @@ def health(store, project, sources):
             row[name] = store.db.execute(sql, (project, source)).fetchone()[0]
         if database and paused(database, project, source):
             row["hook_paused"] = True
+        if row["adapter"] == "t3":
+            state = store.db.execute(
+                "SELECT failing,reason FROM feed_state WHERE project=? AND source=?",
+                (project, source),
+            ).fetchone()
+            if state and state["failing"]:
+                row["sync_failed"] = state["reason"]
         if row["adapter"] == "antigravity" and row["held_threads"]:
             row["prompt_only"] = "Holds require /cortex resume in the same thread"
         rows.append(row)

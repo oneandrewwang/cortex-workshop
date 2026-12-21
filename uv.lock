@@ -172,7 +172,7 @@ wheels = [
 
 [[package]]
 name = "cortex-workshop"
-version = "0.4.2"
+version = "0.5.0"
 source = { virtual = "." }
 
 [package.optional-dependencies]

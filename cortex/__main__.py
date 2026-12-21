@@ -32,8 +32,35 @@ def parse_args():
     from . import collector
 
     collector.add_commands(commands, reader)
+    from .t3 import HOSTS
+
+    t3 = commands.add_parser("t3", help="capture visible turns from one enrolled T3 project")
+    actions = t3.add_subparsers(dest="action", required=True)
+    for action in ("enroll", "recipe", "sync", "repin"):
+        t = actions.add_parser(action)
+        t.add_argument("--project", required=True)
+        t.add_argument("--source", required=True)
+        t.add_argument("--t3-project", required=True, help="exact T3 project UUID")
+        if action == "enroll":
+            t.add_argument(
+                "--include-existing",
+                action="store_true",
+                help="also follow future turns in already visible, settled threads",
+            )
+        if action == "repin":
+            t.add_argument("--thread", required=True, help="exact T3 thread to skip up to now")
+        if action == "recipe":
+            t.add_argument("--host", choices=tuple(HOSTS), required=True)
     commands.add_parser("audit", help="verify the operator database and active search content")
     worker = reader("maintain", "periodically index vectors or deliver queued events")
+    worker.add_argument(
+        "--t3",
+        action="append",
+        nargs=2,
+        default=[],
+        metavar=("SOURCE", "PROJECT_UUID"),
+        help="check an enrolled T3 source before indexing; repeat per source",
+    )
     worker.add_argument("--deliver", action="store_true")
     worker.add_argument("--interval", type=int, default=300)
     worker.add_argument("--batch", type=int, default=128)
@@ -105,6 +132,10 @@ def run(args):
             raise ValueError(
                 f"{command} failed. Check enrollment, permissions, format and connectivity."
             ) from None
+    if command == "t3":
+        from .t3 import command as t3_command
+
+        return t3_command(args)
     if command == "maintain":
         from .operations import maintain
 

@@ -47,13 +47,30 @@ def maintain(args):
     from .relay import deliver
 
     project, *sources = scope(args.project, args.source)
-    if not args.model_dir and not args.deliver:
-        raise ValueError("choose --model-dir or --deliver or both")
+    targets = getattr(args, "t3", [])
+    if not args.model_dir and not args.deliver and not targets:
+        raise ValueError("choose --model-dir, --deliver or --t3")
+    if targets:
+        from . import t3
+
+        selected = {name for name, _ in targets}
+        if len(selected) != len(targets) or not selected.issubset(sources):
+            raise ValueError("choose each T3 source once, within the requested sources")
     if not 1 <= args.interval <= 86400:
         raise ValueError("invalid polling interval")
     path = private_path(args.db)
     while True:
         report = {"errors": 0}
+        if targets:
+            report["t3"] = {}
+            for name, target in targets:
+                try:
+                    result = t3.sync(path, project, name, target, t3.executable())
+                    report["t3"][name] = result
+                    report["errors"] += result["errors"]
+                except Exception:
+                    report["errors"] += 1
+                    report["t3"][name] = {"failed": True}
         with Store(path, model_dir=args.model_dir, qdrant=args.qdrant) as store:
             if args.deliver:
                 report["delivery"] = {}

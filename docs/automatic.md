@@ -27,6 +27,7 @@ This uses a disposable database, synthetic inputs and real local processes. It m
 | --- | --- | --- |
 | Codex or Claude Code prompt and stop events | [Project hook recipes](hooks.md) | Only participating surfaces that actually run the hooks |
 | Gemini CLI or Cursor visible callbacks | [Before and after hooks](hooks.md) | Hidden thoughts and tool calls excluded |
+| Ordinary T3 chats, including Neon and Opus | [Project completion hooks](t3.md) | New visible prompts and final replies, with a maintenance option for clients without hooks |
 | A new T3 Code turn that you launch yourself | [Live T3 example](#try-a-real-t3-code-turn) | Captures just that command's visible prompt and reply |
 | Antigravity App | [PreInvocation](hooks.md) | Prompt only. For replies use the SDK below or an [operator-provided response stream](delta.md) |
 | OpenClaw direct messages | [One explicit channel, account and conversation](openclaw.md) | Successful outbound events and eligible inbound events with IDs |
@@ -137,7 +138,7 @@ The timestamp looks like `2025-04-04T12:00:00Z`. Events older than enrollment ar
 
 Look for `Verified live T3 prompt, completed reply and exact citations.` The [runner](../examples/t3_lab.py) sends the prompt on stdin and waits for a completed reply. It requires one specific word, verifies search and exact evidence for both roles, then closes the temporary database. The thread remains in T3. On timeout, check that thread before retrying. The provider may have received the request.
 
-This gives a prompt-only integration a way to record a reply for turns your application starts. It does not subscribe to other T3 threads. For ongoing capture, put the two callbacks into your own runner, use a persistent enrolled source and assign unique IDs per conversation and message. Keep the filter for approved visible text. Never feed the CLI's entire JSON output into storage. If you want native project hooks instead, use the [provider check](hooks.md#check-a-t3-code-project) and avoid double enrollment.
+For normal T3 conversations, use [automatic two-sided capture](t3.md). The standalone exercise gives a prompt-only integration a way to record a reply for turns your application starts. It does not subscribe to other T3 threads. For ongoing capture, put the two callbacks into your own runner, use a persistent enrolled source and assign unique IDs per conversation and message. Keep the filter for approved visible text. Never feed the CLI's entire JSON output into storage. If you want native project hooks instead, use the [provider check](hooks.md#check-a-t3-code-project) and avoid double enrollment.
 
 ### Antigravity SDK
 

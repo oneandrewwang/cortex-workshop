@@ -1,5 +1,7 @@
 # Antigravity response delta
 
+Inside T3 Code you can [capture both sides of Neon conversations](t3.md) directly. This file-based option is for other hosts.
+
 The Antigravity `PreInvocation` hook delivers the user's prompt, but the
 [public hook schema](hooks.md) has no final assistant text. `cortex.delta` is an
 optional, forward-only companion for operators who already have a private

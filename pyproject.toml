@@ -1,6 +1,6 @@
 [project]
 name = "cortex-workshop"
-version = "0.4.2"
+version = "0.5.0"
 description = "Build a local, cited memory layer for multiple agents"
 requires-python = ">=3.11"
 dependencies = []
