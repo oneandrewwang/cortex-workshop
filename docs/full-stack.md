@@ -16,6 +16,7 @@ DB="$DATA/current.db"
 ARCHIVE="$DATA/history.db"
 MODEL="$DATA/e5"
 Q=http://127.0.0.1:6333
+WEB_PORT=8765
 uv sync --locked --all-extras --python 3.12
 PY="$PWD/.venv/bin/python"
 "$PY" -m cortex --db "$DB" ingest examples/sky.jsonl
@@ -34,8 +35,10 @@ Only the archive should return the prototype. Its citation includes a file finge
 
 ## 2. Try the search UI before adding a model
 
+Use an interactive terminal. If 8765 is busy, set `WEB_PORT=0` for an automatically selected port or choose another free one. Use the printed URL. For scripts or shells without an interactive terminal, run `"$PY" -m examples.reader_lab` to [check the HTTP reader](search.md#verify-without-a-browser) with disposable data, then continue to step 3.
+
 ```sh
-"$PY" -m cortex --db "$DB" --archive "$ARCHIVE" web \
+"$PY" -m cortex --db "$DB" --archive "$ARCHIVE" web --port "$WEB_PORT" \
   --project sky --source planner --source builder
 ```
 
@@ -48,19 +51,24 @@ The [reader walkthrough](search.md) explains access, transcript paging and how t
 I use [multilingual E5 Small](https://huggingface.co/intfloat/multilingual-e5-small/tree/614241f622f53c4eeff9890bdc4f31cfecc418b3) for 384-dimensional vectors. This is an explicit download of about 487 MB from a pinned public revision. The workshop contains no weights. Use a fresh directory for each model. Leave room for the runtime and index too.
 
 ```sh
-mkdir -m 700 "$MODEL"
-BASE=https://huggingface.co/intfloat/multilingual-e5-small/resolve/614241f622f53c4eeff9890bdc4f31cfecc418b3/onnx
-for file in model.onnx tokenizer.json; do
-  curl -qfsSL --proto '=https' --retry 3 --max-filesize 480000000 "$BASE/$file" -o "$MODEL/$file" || break
-done
+"$PY" -m examples.fetch e5 "$MODEL"
 "$PY" -c 'import sys; from pathlib import Path; from cortex.hybrid import encode_query; print(encode_query(Path(sys.argv[1]), "rain").shape)' "$MODEL"
 ```
+
+The [download helper](../examples/fetch.py) needs `curl` and a new destination. It verifies each file before placing it in the model directory. If the download fails, stop and retry the fetch before proceeding. You can compare its output with the [pinned hashes](../cortex/e5.py).
+
+| File | SHA-256 |
+| --- | --- |
+| `model.onnx` | `ca456c06b3a9505ddfd9131408916dd79290368331e7d76bb621f1cba6bc8665` |
+| `tokenizer.json` | `0b44a9d7b51c3c62626640cda0e2c2f70fdacdc25bbbd68038369d14ebdf4c39` |
 
 Look for `(384,)`. The [offline encoder](../cortex/e5.py) checks both file hashes before decoding. It adds the [task prefixes](https://huggingface.co/intfloat/multilingual-e5-small#usage), averages non-padding states and normalizes the vector. Every long tail gets a window. A different model or pooling rule needs its own index. For a lightweight exercise you can use [Potion](hybrid.md) with the same commands below.
 
 ## 4. Start a dedicated Qdrant service
 
-Use **one** of the two options in [the service guide](qdrant.md#start-the-service). With Docker Engine 28+ and Compose installed, check that port 6333 is free and start the included local service.
+Choose **one** route. The [native instructions](qdrant.md#native-binary) cover macOS and Linux without Docker, including a checksum check and a temporary end-to-end lab. If you use them, keep the native process running for steps 5–7, set `Q` here to its printed HTTP address and skip the Docker block.
+
+For Docker Engine 28+ and Compose, check that port 6333 is free and start the [included local service](qdrant.md#start-the-service).
 
 ```sh
 docker compose -f deploy/compose.yaml up -d
@@ -91,16 +99,18 @@ Look for `fts5+qdrant-rrf` in each ranking. Resolve a citation against its own f
 
 ## 6. Give agents and people the same reader settings
 
+This is the interactive version. The [isolated vector lab](qdrant.md#prove-the-integration-without-touching-your-service) includes a scripted test of the authenticated reader with Qdrant.
+
 ```sh
 "$PY" -m cortex --db "$DB" --archive "$ARCHIVE" --model-dir "$MODEL" --qdrant "$Q" \
-  web --project sky --source planner --source builder
+  web --port "$WEB_PORT" --project sky --source planner --source builder
 ```
 
-Switch between **Text only** and **Meaning + text**. Check the actual ranking after each query. Stop the reader when done. For an MCP client use the same command with `serve` in place of `web`. Expand paths to absolute values in the client configuration and start the process in the checkout. [See the tool contracts](readers.md) and [client setup](agents.md). An agent needs an explicit history request to read the separate archive.
+Switch between **Text only** and **Meaning + text**. Check the actual ranking after each query. Stop the reader when done. For an MCP client, replace `web --port "$WEB_PORT"` with `serve`. Expand paths to absolute values in the client configuration and start the process in the checkout. [See the tool contracts](readers.md) and [client setup](agents.md). An agent needs an explicit history request to read the separate archive.
 
 ## 7. Add live capture, indexing and monitoring
 
-Try `"$PY" -m examples.automatic` first. Then follow [automatic capture](automatic.md) to connect one consented source at a time. Use a new project and separate database for real data. Every worker and reader needs the right project and sources. On a fresh machine verify a harmless new message from each agent all the way through search and exact evidence.
+Stay in the synthetic lab for these steps. First run `"$PY" -m examples.automatic` to test two agents in a separate temporary store. The commands below check the eight messages in the original lab database. If repeating the backup, choose a fresh filename. Existing backups are never overwritten.
 
 ```sh
 "$PY" -m cortex --db "$DB" --model-dir "$MODEL" --qdrant "$Q" \
@@ -110,13 +120,17 @@ Try `"$PY" -m examples.automatic` first. Then follow [automatic capture](automat
   --project sky --source planner --source builder --backup "$DATA/first-snapshot.db"
 ```
 
+**Expected result for this fixture.** `maintain` reports zero errors, the snapshot passes its integrity check and the monitor returns exit code **1** with `import_only` on both sources. Those messages were imported without hooks. Check for other issues before proceeding. Use the [monitor guide](monitoring.md) to interpret warnings. A script using `set -e` should capture the monitor status explicitly.
+
+Now open a separate shell for [automatic capture](automatic.md). The enrollment lesson changes `DB`. Keep real data in a separate project and file. For each enrolled source, verify a harmless new message through search and exact evidence.
+
 For ongoing use run `maintain` without `--once` under a supervisor. Run the monitor separately with `--watch --change-only`. See [monitoring](monitoring.md) for exit codes, canaries and Prometheus. After a reviewed archive import, run its own projection again. The worker never enrolls a new source or opens the archive on its own.
 
-**Recovery exercise.** Stop only your lab Qdrant. Search the current file for `rain` with the same vector flags. Check the fallback label and monitor warning. Restart Qdrant, repeat the projection until caught up, then check the ranking and read a citation again. Preserve both SQLite files and your originals. Practice [recovery on copies](hosting.md#backup-and-restore-drill). A reader can answer from a file that has fallen behind.
+**Recovery exercise.** Stop only your lab Qdrant. Search the current file for `rain` with the same vector flags. Look for a keyword fallback label. Run the monitor again and inspect `qdrant.remote` and each source’s `issues`. The exit code can remain 1 during an outage because the lab already has an `import_only` warning. A new `qdrant_unavailable` issue distinguishes the outage. Restart Qdrant, repeat the projection until caught up, then check the ranking and read a citation again. Preserve both SQLite files and your originals. Practice [recovery on copies](hosting.md#backup-and-restore-drill). A reader can answer from a file that has fallen behind.
 
 ## Optional Droplet access
 
-Follow [the Droplet setup](hosting.md#optional-droplet) first. Use a dedicated host with enough memory for the model, Qdrant and each concurrent reader. Repeat this lab on that host. Start the UI in an interactive SSH terminal, then forward the same port from a second terminal on your computer.
+Follow [the Droplet setup](hosting.md#optional-droplet) first. Use a dedicated host with enough memory for the model, Qdrant and each concurrent reader. Repeat this lab on that host. Start the UI in an interactive SSH terminal. The example assumes port 8765. If you selected another port, substitute it for the rightmost 8765 in the forwarding rule. Forward the reader from a second terminal on your computer.
 
 ```sh
 ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:8765:127.0.0.1:8765 skybox

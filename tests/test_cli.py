@@ -151,6 +151,34 @@ class CliContracts(unittest.TestCase):
             "".join(json.dumps(item) + "\n" for item in conflict),
         )
 
+    def test_old_python_and_missing_fts5_show_the_recovery_command(self):
+        from unittest.mock import patch
+
+        from examples.check_handoff import check_runtime
+
+        with patch("sys.version_info", (3, 9)), self.assertRaisesRegex(SystemExit, "3.11.*uv sync"):
+            check_runtime()
+        with (
+            patch("sqlite3.connect", side_effect=sqlite3.OperationalError()),
+            self.assertRaisesRegex(SystemExit, "FTS5.*uv sync"),
+        ):
+            check_runtime()
+
+    def test_headless_reader_exercise_never_displays_a_key(self):
+        result = subprocess.run(
+            [sys.executable, "-S", "-m", "examples.reader_lab"],
+            cwd=ROOT,
+            check=True,
+            capture_output=True,
+            text=True,
+            timeout=20,
+        )
+        self.assertEqual(
+            result.stdout,
+            "Verified HTTP authentication, current and archive threads, and import-only health.\n",
+        )
+        self.assertEqual(result.stderr, "")
+
     def test_invalid_scope_query_missing_database_and_empty_source_status(self) -> None:
         self.ingest(message())
         empty = self.status("builder")

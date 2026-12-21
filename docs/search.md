@@ -14,6 +14,22 @@ python -m cortex --db "$DB" web --project sky --source planner --source builder
 
 Add `--archive "$ARCHIVE"` before `web` to offer an explicit archive switch. With History on, a new search uses only that archive. Add `--model-dir "$MODEL" --qdrant "$Q"` for hybrid ranking. [Build all three together](full-stack.md).
 
+## Verify without a browser
+
+The web command prints its temporary key only to an interactive terminal.
+This includes sessions with limited grants. Keep the key out of redirected
+logs and command arguments. For an automated check, use the disposable lab.
+
+```sh
+.venv/bin/python -m examples.reader_lab
+```
+
+The [lab](../examples/reader_lab.py) starts its own loopback reader on a free
+port and checks that anonymous requests fail. It uses an in-memory key to
+search both fixture databases, opens each exact transcript and checks health.
+It stops its own server on exit. This tests the HTTP interface. To check your
+own database or visible layout, use the interactive exercise above.
+
 ## Trace a click in the code
 
 [The browser client](../cortex/web/app.js) posts JSON to [the reader](../cortex/search_server.py). Inputs and quotes are data. All transcript text enters the page as text nodes with no interpolated HTML, no telemetry and no browser persistence for keys or queries. The server permits five static paths, authenticates every data request and responds with no-store headers. The client refuses to send an access key over plain HTTP on non-local hosts, aborts in-flight requests on lock or scope changes via `AbortController`, and drops stale responses. The temporary key stays in page memory. Protect terminal scrollback and avoid saving the key in a browser password manager.

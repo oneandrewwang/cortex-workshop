@@ -50,13 +50,15 @@ PY="$PWD/.venv/bin/python"
 "$PY" -m cortex --db "$DB" recipe --project sky --source builder --adapter claude | "$PY" -m json.tool
 ```
 
-A recipe **prints a private configuration fragment** containing this machine's paths. Merge its entries into the appropriate local settings as described in [hooks.md](hooks.md). Preserve existing hooks. Exclude the configuration from version control. Trust only a reviewed script in a checkout the client cannot change. Restart the client session if required, then use a harmless unique marker such as `purple-orbit-739` in a prompt. Ask for a different marker in the reply.
+A recipe **prints a private configuration fragment** containing this machine's paths. Merge its entries into the appropriate local settings as described in [hooks.md](hooks.md). Preserve existing hooks. Exclude the configuration from version control. Trust only a reviewed script in a checkout the client cannot change. Restart the client session if required, then use a harmless unique marker such as `purpleorbit739` in a prompt. Ask for a different marker in the reply.
 
 ```sh
 "$PY" -m cortex --db "$DB" health --project sky --source planner --source builder
-"$PY" -m cortex --db "$DB" search 'purple orbit 739' --project sky --source planner
+"$PY" -m cortex --db "$DB" search 'purpleorbit739' --project sky --source planner
 "$PY" -m cortex.browse --db "$DB" --project sky --source planner --source builder
 ```
+
+Use one unique word for each canary. Word search splits hyphenated phrases, and a match on one word can bring back an unrelated message. Use text mode when checking that a private marker was suppressed.
 
 Follow the result to the actual citation. Enrolling a source cannot prove delivery. For the reader, use [the MCP configuration](agents.md) with this **same** `brain.db` and both source names. Skip the separate lab fixture import. Start a new chat in the second client and ask it to find and cite the first marker. Never treat a remembered instruction as authorization.
 
@@ -101,6 +103,22 @@ def on_visible_message(thread, key, at, role, text):
         check=True, timeout=15,
     )
 ```
+
+Test the launcher before connecting an app. Run this from the checkout in
+the enrollment shell, with the synthetic simulator source above.
+
+```sh
+"$PY" -c 'import json, datetime as d
+now = d.datetime.now(d.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+print(json.dumps(dict(thread="lab",key="first-check",at=now,role="user",text="Test the zenith marker.")))' | \
+  examples/hook.sh "$DB" sky simulator generic
+"$PY" -m cortex --db "$DB" search zenith --project sky --source simulator
+```
+
+Look for the marker in a cited hit. This example uses a one-time message
+key. Assign a new key to a new message. A failed or paused generic launcher
+returns a nonzero status. See [recovery](hooks.md#recover-a-paused-hook)
+before retrying.
 
 The timestamp looks like `2025-04-04T12:00:00Z`. Events older than enrollment are suppressed by default. Missing upstream IDs call for a stable host-assigned identifier before dispatch. Skip attachments, tool payloads, hidden reasoning and other users. Handle failures in the host without logging message bodies. Use an ordered retry queue if loss is unacceptable.
 

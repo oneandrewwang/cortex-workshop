@@ -5,10 +5,16 @@ fixed project and source allow-list, so a tool argument can narrow a source but
 cannot broaden it.
 
 ```sh
-uv sync --locked --extra mcp --python 3.12
+uv sync --locked --extra mcp --inexact --python 3.12
 .venv/bin/python -m cortex --db "$DB" serve \
   --project sky --source planner --source builder
 ```
+
+The `--inexact` flag keeps installed vector packages when you add MCP to a
+full build. If an earlier sync removed them, restore the workshop environment
+with `uv sync --locked --all-extras --python 3.12`. The plain `serve` example
+uses keyword search. For E5 and Qdrant, pass the model and service before
+`serve` as in the [full setup](full-stack.md).
 
 The standard tools are `cortex_status`, `cortex_search`, `cortex_context`, and
 `cortex_evidence`. Status includes source counts and a monitor report. Context

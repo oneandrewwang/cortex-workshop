@@ -7,6 +7,7 @@ import os
 import shutil
 import stat
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -95,6 +96,42 @@ class OpenClawHookTests(unittest.TestCase):
         result = self.invoke(sent)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(json.loads(self.capture.read_text().split("|", 4)[4])["role"], "assistant")
+
+    def test_real_launcher_delivers_both_roles_once(self):
+        # The payload test above can't catch a broken executable or an adapter
+        # the Python launcher refuses. Exercise all the way to searchable evidence.
+        from cortex import capture
+        from cortex.store import Store
+
+        db = Path(self.env["CORTEX_DATA_DB"]).resolve()
+        db.parent.mkdir(mode=0o700)
+        checkout = db.parent.parent / "workshop with spaces"
+        (checkout / "examples").mkdir(parents=True)
+        (checkout / ".venv" / "bin").mkdir(parents=True)
+        (checkout / ".venv" / "bin" / "python").symlink_to(sys.executable)
+        (checkout / "cortex").symlink_to(ROOT / "cortex", target_is_directory=True)
+        launcher = checkout / "examples" / "hook.sh"
+        shutil.copy2(ROOT / "examples" / "hook.sh", launcher)
+        env = dict(self.env, CORTEX_HOOK_PATH=str(launcher), CORTEX_DATA_DB=str(db))
+        with Store(db) as store:
+            capture.enroll(store, "sky", "assistant", "generic", "2025-01-01T00:00:00Z")
+        inbound = self.received()
+        outbound = self.received(
+            success=True, content="A synthetic outbound reply.", messageId="message-2"
+        )
+        outbound["action"] = "sent"
+        for event in (inbound, inbound, outbound):
+            result = self.invoke(event, env=env)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stdout + result.stderr, "")
+        with Store(db, readonly=True) as store:
+            counts = capture.health(store, "sky", ["assistant"])["feeds"][0]
+            self.assertEqual((counts["accepted"], counts["retries"]), (2, 1))
+            hits = store.search("sky", ["assistant"], "synthetic")["hits"]
+            self.assertEqual({h["role"] for h in hits}, {"user", "assistant"})
+            for hit in hits:
+                exact = store.evidence("sky", ["assistant"], hit["event_id"], hit["revision"])
+                self.assertEqual(hit["text"], exact["text"])
 
     def test_wrong_scope_groups_failed_sends_and_missing_ids_are_skipped(self) -> None:
         rejected = [

@@ -11,8 +11,8 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from . import collector
+from .adapters import ADAPTERS
 from .capture import digest, feed, private_path
-from .recipes import EVENTS
 from .records import slug
 from .store import Store
 
@@ -62,7 +62,9 @@ def gate(path, project, source):
 
 def run(path, project, source, adapter, stream, *, rearm=False):
     path = private_path(path)
-    if adapter not in EVENTS:
+    # A programmatic writer uses the generic adapter without a host recipe.
+    # Accept exactly the formats the collector can parse.
+    if adapter not in ADAPTERS:
         raise ValueError("expected a host adapter")
     with gate(path, project, source) as fd:
         if rearm:
@@ -70,7 +72,7 @@ def run(path, project, source, adapter, stream, *, rearm=False):
                 feed(store.db, project, source, adapter)
         else:
             if os.fstat(fd).st_size:
-                return
+                return False
             # A crash or DB lock before SQLite records the failure leaves one
             # byte. Only a completed capture or explicit rearm clears it.
             os.write(fd, b"1")
@@ -80,9 +82,10 @@ def run(path, project, source, adapter, stream, *, rearm=False):
                     store.db.execute("PRAGMA busy_timeout=750")
                     collector.hook(store, project, source, adapter, stream)
             except Exception:
-                return
+                return False
         os.ftruncate(fd, 0)
         os.fsync(fd)
+        return True
 
 
 def main(args):
@@ -91,7 +94,11 @@ def main(args):
         args = args[1:]
     try:
         path, project, source, adapter = args
-        run(Path(path), project, source, adapter, sys.stdin.buffer, rearm=rearm)
+        completed = run(Path(path), project, source, adapter, sys.stdin.buffer, rearm=rearm)
+        # Custom integrations must know if their host transaction failed.
+        # Interactive hooks must still let the user's session continue.
+        if adapter == "generic" and not completed:
+            return 1
     except Exception:
         # No safe private state file. Signal an installation failure without
         # disclosing a path or the host's input.

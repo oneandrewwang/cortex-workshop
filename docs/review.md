@@ -37,6 +37,8 @@ uv sync --locked --all-extras --python 3.12
 .venv/bin/python -m examples.evaluate
 ```
 
+The [reader lab](search.md#verify-without-a-browser) verifies HTTP authentication, transcript readback and archive isolation without starting a browser.
+
 The optional real Qdrant check needs the [isolated vector lab](qdrant.md).
 Use a disposable service and a verified encoder. Only synthetic fixtures
 belong in a public test run.

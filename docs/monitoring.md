@@ -1,7 +1,8 @@
 # Monitoring a local Cortex
 
+From the checkout, activate the workshop environment with `. .venv/bin/activate`.
 Run the monitor against one explicitly scoped database and one or more enrolled
-sources:
+sources.
 
 ```sh
 python -m cortex.monitor --db /absolute/path/cortex-data/sky.db \

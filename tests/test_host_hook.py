@@ -54,6 +54,28 @@ class HostTests(unittest.TestCase):
         self.assertTrue(self.store.search("sky", ["claude"], "lantern")["hits"])
         self.assertFalse(host_hook.paused(self.db, "sky", "claude"))
 
+    def test_custom_writer_observes_failure_until_operator_rearms(self):
+        capture.enroll(self.store, "sky", "custom", "generic", "2025-01-01T00:00:00Z")
+        cmd = [sys.executable, "-m", "cortex.host_hook"]
+        scope = [self.db, "sky", "custom", "generic"]
+        event = dict(
+            thread="dome", key="item", role="user", text="zenith", at="2025-01-02T00:00:00Z"
+        )
+
+        def invoke(value):
+            return subprocess.run(
+                [*cmd, *scope], input=json.dumps(value), capture_output=True, text=True
+            )
+
+        for value in ({"unexpected": "never print this"}, event):
+            result = invoke(value)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertEqual(result.stdout + result.stderr, "")
+        self.assertFalse(self.store.search("sky", ["custom"], "zenith")["hits"])
+        subprocess.run([*cmd, "--rearm", *scope], check=True)
+        self.assertEqual(invoke(event).returncode, 0)
+        self.assertTrue(self.store.search("sky", ["custom"], "zenith")["hits"])
+
     def test_host_output_never_contains_the_message(self):
         self.assertEqual(self.send("codex"), "")
         self.assertEqual(self.send("claude"), "")

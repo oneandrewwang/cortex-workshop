@@ -18,11 +18,8 @@ The next commands download two public files from a pinned revision of [Potion Ba
 
 ```sh
 uv sync --locked --all-extras --python 3.12
-MODEL="$(mktemp -d)"
-BASE="https://huggingface.co/minishlab/potion-base-2M/resolve/389b9f64be5aa4ae7a6bc6fe95ef20ce485ae5da"
-for file in model.safetensors tokenizer.json; do
-  curl -qfsSL --proto '=https' --max-filesize 8000000 "$BASE/$file" -o "$MODEL/$file" || break
-done
+MODEL="$(mktemp -d)/potion"
+.venv/bin/python -m examples.fetch potion "$MODEL"
 .venv/bin/python -m examples.evaluate --model-dir "$MODEL"
 ```
 
@@ -45,7 +42,7 @@ With these eight messages, the pinned model and a three-hit cutoff, I measured t
 | FTS5 and Potion | 7/8 | 16 | Suggested the poster for “rejected visualization” |
 | FTS5 and multilingual E5 | 6/8 | 16 | Missed the requested citation for “reboot” and returned unrelated results for “rejected visualization” |
 
-Use the [E5 model directory](full-stack.md) with the same `examples.evaluate --model-dir` command to reproduce the last row. These are on-demand local scans with no Qdrant server. The separate [service lab](qdrant.md) tests chunking, recovery, filtering and a negative query against Qdrant.
+Use the [E5 model directory](full-stack.md) with the same `.venv/bin/python -m examples.evaluate --model-dir` command to reproduce the last row. These are on-demand local scans with no Qdrant server. The separate [service lab](qdrant.md) tests chunking, recovery, filtering and a negative query against Qdrant.
 
 A valid citation can support an irrelevant result. Keep a negative case in your own tests. These eight synthetic questions illustrate the trade-off. They cannot predict accuracy on a different corpus.
 

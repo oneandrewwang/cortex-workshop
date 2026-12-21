@@ -5,6 +5,11 @@ import sqlite3
 import sys
 from pathlib import Path
 
+if sys.version_info < (3, 11):
+    sys.exit(
+        "Cortex needs Python 3.11 or newer. Run uv sync --locked --all-extras --python 3.12 and use .venv/bin/python -m cortex."
+    )
+
 from .records import encode, read_batch
 from .retrieval import scope
 from .store import Store

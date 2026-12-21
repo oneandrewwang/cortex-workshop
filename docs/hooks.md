@@ -72,7 +72,7 @@ Merge the printed fragment locally. Preserve existing entries. Use the smallest 
 | Cursor | `.cursor/hooks.json` | Version 1 event arrays |
 | Antigravity | `.agents/hooks.json` | One named `PreInvocation` handler |
 
-A recipe points at the executable [hook.sh](../examples/hook.sh). It takes four arguments in order, the absolute database path, project, source and adapter. It reads one JSON object on stdin. The [host launcher](../cortex/host_hook.py) is silent for Claude and Codex. It prints an empty JSON object for Gemini and Antigravity, or a continue acknowledgment for Cursor. Keep the local virtual environment at `.venv` in the trusted checkout. These recipes target macOS and Linux. The generic adapter is called by your own code or the [OpenClaw example](openclaw.md).
+A recipe points at the executable [hook.sh](../examples/hook.sh). It takes four arguments in order, the absolute database path, project, source and adapter. It reads one JSON object on stdin. The [host launcher](../cortex/host_hook.py) is silent for Claude and Codex. It prints an empty JSON object for Gemini and Antigravity, or a continue acknowledgment for Cursor. Keep the local virtual environment at `.venv` in the trusted checkout. These recipes target macOS and Linux. The generic adapter is called by your own code or the [OpenClaw example](openclaw.md). For `generic`, the launcher is silent and exits nonzero on failure or while the source is paused. An exit of zero can still mean a privacy suppression or duplicate. Check `health` and read back a unique canary.
 
 Check the installed client's configuration UI and send a synthetic prompt after enabling hooks. A matching `health` count and two verified messages establish prompt and reply capture for that client mode. If the provider doesn't supply both fields, document the gap. The repository never installs hooks for you.
 
@@ -101,6 +101,6 @@ cannot establish private state exits with an error. Check the monitor for
 This only clears the recipe marker. Existing per-thread holds remain.
 Re-enable the recipe and check a new harmless prompt and reply in the
 monitor, search and exact evidence. No raw input is queued for replay. A pause drops subsequent callbacks without counting them.
-The direct CLI and custom integrations do not use this recipe marker.
+The direct CLI bypasses this marker. All callers of `examples/hook.sh`, including custom writers, share the pause for their source.
 Keep the database and its private state files together across moves and
 restores. Verify holds after a restore before reconnecting any client.

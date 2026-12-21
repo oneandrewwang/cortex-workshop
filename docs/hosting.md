@@ -20,7 +20,7 @@ Use a trusted checkout and [install uv](https://docs.astral.sh/uv/getting-starte
 ```sh
 cd "$HOME/cortex-workshop"
 umask 077
-uv sync --locked --extra mcp --python 3.12
+uv sync --locked --extra mcp --inexact --python 3.12
 mkdir -p "$HOME/cortex-data"
 DB="$HOME/cortex-data/sky.db"
 .venv/bin/python -m cortex --db "$DB" ingest examples/sky.jsonl
@@ -55,7 +55,7 @@ From your computer, confirm that `ssh -T skybox 'whoami'` prints only `learner`.
 ```sh
 git archive --format=tar HEAD | ssh -T skybox \
   'umask 077 && mkdir "$HOME/cortex-workshop" && tar -xf - -C "$HOME/cortex-workshop"'
-ssh -T skybox 'cd ~/cortex-workshop && ~/.local/bin/uv sync --locked --extra mcp --python 3.12'
+ssh -T skybox 'cd ~/cortex-workshop && ~/.local/bin/uv sync --locked --extra mcp --inexact --python 3.12'
 ssh -T skybox 'umask 077 && mkdir -p ~/cortex-data && cd ~/cortex-workshop && \
   .venv/bin/python -m cortex --db ~/cortex-data/sky.db ingest examples/sky.jsonl'
 ssh -T skybox 'cd ~/cortex-workshop && .venv/bin/python -m cortex \

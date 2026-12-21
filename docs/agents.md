@@ -9,9 +9,11 @@ For automatic writes, [enroll a hook or an export inbox](automatic.md). MCP alon
 Run from the checkout root. Install [uv](https://docs.astral.sh/uv/getting-started/installation/) first if needed.
 
 ```sh
-uv sync --locked --extra mcp --python 3.12
+uv sync --locked --extra mcp --inexact --python 3.12
 .venv/bin/python -m examples.two_agents
 ```
+
+The `--inexact` flag keeps vector dependencies in an existing full installation.
 
 [The example](../examples/two_agents.py) starts two MCP sessions in sequence against one temporary database. The builder reads only the planner. It tries to expand its own access and must get an error. The host then imports the builder's messages. The reviewer sees both conversations and checks the decision and open task. No model or client configuration is involved in this test.
 

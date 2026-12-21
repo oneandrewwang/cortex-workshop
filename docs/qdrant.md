@@ -16,16 +16,57 @@ docker compose -f deploy/compose.yaml ps
 
 Check for `127.0.0.1:6333`. Stop with `docker compose -f deploy/compose.yaml stop`. Preserve the volumes for restart.
 
-**Native option.** Download the appropriate native binary from [Qdrant v1.20.1](https://github.com/qdrant/qdrant/releases/tag/v1.20.1). Verify the archive digest against the release before extracting it. Set `BINARY` to the verified executable's absolute path. Start it from a new, private directory in a separate terminal.
+## Native binary
+
+Run from the checkout after the [full lab setup](full-stack.md) has set
+`DATA`, `PY` and `MODEL`. This option needs `curl` and no Docker daemon.
+The [fetch example](../examples/fetch.py) selects a [Qdrant v1.20.1
+release asset](https://github.com/qdrant/qdrant/releases/tag/v1.20.1) for
+Apple Silicon, Intel Mac, Linux x86-64 (glibc) or Linux ARM64 (musl).
+It checks the published SHA-256 digest before extracting the single executable
+into a new folder. It installs nothing globally and never runs the binary.
+
+```sh
+"$PY" -m examples.fetch qdrant "$DATA/bin"
+BINARY="$DATA/bin/qdrant"
+"$PY" -m examples.vector_lab --binary "$BINARY" --model-dir "$MODEL"
+```
+
+Check the printed digest against the matching archive in the release’s
+**Assets** section. If you downloaded the archive by hand, verify it before
+extracting. On macOS, put the digest without the `sha256:` prefix in
+`EXPECTED` and the path to the downloaded archive in `ARCHIVE_FILE`. Run
+`printf '%s  %s\n' "$EXPECTED" "$ARCHIVE_FILE" | shasum -a 256 -c -`.
+On Linux use `sha256sum -c -` in place of `shasum -a 256 -c -`.
+Proceed only on `OK`. Set `BINARY` to the extracted executable’s absolute path.
+
+The vector lab starts and stops its own temporary server. For a persistent
+lab, open a **second terminal**. Set `DATA` to the same absolute folder as
+in the first terminal. Choose two different free ports. Only the HTTP port goes into
+the Cortex URL. Keep both ports on loopback.
 
 ```sh
 umask 077
-mkdir -m 700 "$HOME/cortex-vector-data" && cd "$HOME/cortex-vector-data" && \
+DATA="$HOME/cortex-lab"
+BINARY="$DATA/bin/qdrant"
+HTTP_PORT=6333
+GRPC_PORT=6334
+mkdir -m 700 "$DATA/vector-data" && cd "$DATA/vector-data" && \
   QDRANT__SERVICE__HOST=127.0.0.1 QDRANT__SERVICE__ENABLE_CORS=false \
+  QDRANT__SERVICE__HTTP_PORT="$HTTP_PORT" QDRANT__SERVICE__GRPC_PORT="$GRPC_PORT" \
   QDRANT__TELEMETRY_DISABLED=true "$BINARY"
 ```
 
-For later starts, change to that same directory and run the same command beginning with `QDRANT__SERVICE__HOST`. Stop with Ctrl+C. Review the [configuration](https://qdrant.tech/documentation/guides/configuration/) before changing service settings.
+If either port is busy, choose a new pair such as 16333 and 16334. In the
+**first terminal** set `Q=http://127.0.0.1:16333` if you used that pair,
+otherwise keep `Q=http://127.0.0.1:6333` for the defaults. Confirm your
+process started and run `curl -qfsS "$Q/readyz"` before indexing.
+Do not use a server already listening on that port. Stop your own process
+with Ctrl+C. To restart, reuse the same variables and private directory.
+Run `cd "$DATA/vector-data"` and repeat the command beginning with
+`QDRANT__SERVICE__HOST`. Review the
+[configuration](https://qdrant.tech/documentation/guides/configuration/)
+before changing service settings.
 
 ## Trace one point
 
@@ -51,4 +92,4 @@ With `DB` and `MODEL` from the [full walkthrough](full-stack.md), run a small ba
 .venv/bin/python -m examples.vector_lab --binary "$BINARY" --model-dir "$MODEL"
 ```
 
-[The lab](../examples/vector_lab.py) starts its own server with temporary storage and loopback ports. It exercises current and archive indexing, MCP, stale revisions, withdrawal, coverage and fallback. It stops only its own process. The Linux CI job uses a smaller pinned model to keep downloads modest.
+[The lab](../examples/vector_lab.py) starts its own server with temporary storage and loopback ports. It exercises current and archive indexing, authenticated HTTP search, transcript readback, MCP, stale revisions, withdrawal, coverage and fallback. It stops only its own process. The Linux CI job uses a smaller pinned model to keep downloads modest.

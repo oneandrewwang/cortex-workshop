@@ -44,8 +44,10 @@ Create the private enrollment directory with mode `0700`, then enroll the
 generic adapter with the Cortex CLI before accepting any real events.
 
 ```sh
-mkdir -m 700 /absolute/path/cortex-data
-python -m cortex --db /absolute/path/cortex-data/sky.db \
+uv sync --locked --all-extras --python 3.12
+umask 077
+mkdir -p "$HOME/cortex-data"
+.venv/bin/python -m cortex --db "$HOME/cortex-data/sky.db" \
   enroll --project sky --source assistant --adapter generic
 ```
 

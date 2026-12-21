@@ -32,13 +32,15 @@ Enroll the generic adapter in a private directory first. Keep the directory
 mode `0700` and keep the SQLite file outside the repository.
 
 ```sh
-mkdir -m 700 /absolute/path/cortex-data
-python -m cortex --db /absolute/path/cortex-data/sky.db \
+uv sync --locked --all-extras --python 3.12
+umask 077
+mkdir -p "$HOME/cortex-data"
+.venv/bin/python -m cortex --db "$HOME/cortex-data/sky.db" \
   enroll --project sky --source assistant --adapter generic
 ```
 
 [The host adapter](../examples/hook.sh) passes the message to the generic
-writer. Configure the absolute path of that script in the Gateway environment.
+writer. The launcher expects the checkout’s `.venv/bin/python`. A failed or [paused source](hooks.md#recover-a-paused-hook) gives the handler a nonzero exit code. Configure the absolute path of that script in the Gateway environment.
 Copy the three example files together into a dedicated hook directory named
 `cortex-generic-memory` in your chosen trusted OpenClaw workspace's `hooks`
 folder. Review the event allowlist and the account's data permissions.
@@ -57,7 +59,7 @@ guarantee, so the host adapter must tolerate retries and a process restart.
 Run the synthetic contract tests from the repository root.
 
 ```sh
-python -m unittest -v tests.test_openclaw
+.venv/bin/python -m unittest discover -s tests -p test_openclaw.py -v
 ```
 
 References are the [OpenClaw hooks guide](https://docs.openclaw.ai/automation/hooks),

@@ -20,6 +20,7 @@ from pathlib import Path
 from cortex import history, monitor, qdrant
 from cortex.records import identify, read_batch
 from cortex.store import Store
+from examples import reader_lab
 
 
 @contextmanager
@@ -35,6 +36,7 @@ def temporary_server(binary: Path, root: Path):
         "QDRANT__SERVICE__HTTP_PORT": str(port),
         "QDRANT__SERVICE__GRPC_PORT": str(other),
         "QDRANT__TELEMETRY_DISABLED": "true",
+        "QDRANT__SERVICE__ENABLE_CORS": "false",
         "QDRANT__LOG_LEVEL": "WARN",
     }
     child = subprocess.Popen(
@@ -167,6 +169,7 @@ def exercise(root: Path, endpoint: str, model: Path):
         for hit in found["hits"]
     )
     print("Verified independently indexed archive and provenance")
+    reader_lab.exercise(db, archive, model, endpoint)
     asyncio.run(agent_check(db, archive, model, endpoint))
 
 

@@ -18,13 +18,17 @@ The planner rejected the camera because dark clouds alone don't establish rain. 
 
 ## Your first handoff
 
-Use GitHub’s **Code** menu to clone or download this repository. Start a terminal at the repository root with Python 3.11+ and SQLite FTS5. The first exercise needs only the standard library. Use `python3` if that's how you start Python.
+Clone the repository using GitHub’s **Code** menu. I use a Mac or Linux machine and start a terminal in the folder containing `pyproject.toml`. Keep that terminal open for the rest of this guide.
+
+**Starting fresh?** [Install uv](https://docs.astral.sh/uv/getting-started/installation/), then run these commands. They prepare a project-local Python environment with the reader, MCP and both vector backends. Model weights and the Qdrant server are separate, optional downloads.
 
 ```sh
+uv sync --locked --all-extras --python 3.12
+. .venv/bin/activate
 python examples/check_handoff.py
 ```
 
-If your system Python is older or lacks FTS5, install [uv](https://docs.astral.sh/uv/getting-started/installation/) and try `uv run --locked --python 3.12 python examples/check_handoff.py`.
+Already have Python 3.11+ with SQLite FTS5? You can try the first lesson with just `python3 examples/check_handoff.py`. Use your working interpreter wherever this guide says `python`. For the rest of the workshop, run the setup above. In a new terminal, return to the checkout and run `. .venv/bin/activate` again.
 
 Look for `"result": "verified"`. That one command creates a temporary database, imports the fictional conversations, checks that a garden project stays out of the results, then follows the two citations back to their original text. No accounts, model or web server required.
 
@@ -43,11 +47,13 @@ With a fresh database you'll see five whole messages and `"omitted": 2`. The pos
 
 ## Search the conversations yourself
 
+Use an interactive terminal for the temporary key. In a script or a remote shell without a terminal, run `python -m examples.reader_lab` instead. It checks authenticated search and transcript readback on a disposable port without printing a key.
+
 ```sh
 python -m cortex --db "$DB" web --project sky --source planner --source builder
 ```
 
-Open [the local reader](http://127.0.0.1:8765/) and enter the temporary key from your terminal. Search for `camera` and open a result to see the thread. Stop with Ctrl+C. The [full walkthrough](docs/full-stack.md) adds meaning search, an explicit History switch and a health check you can repeat.
+Open [the local reader](http://127.0.0.1:8765/) and enter the temporary key from your terminal. Search for `camera` and open a result to see the thread. Stop with Ctrl+C. If the port is busy, add `--port 0` after `web` and use the address it prints. The [full walkthrough](docs/full-stack.md) adds meaning search, an explicit History switch and a health check you can repeat.
 
 ## Let the agents write their own handoffs
 

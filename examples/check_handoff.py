@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Run the fictional sky handoff lesson against the local Cortex CLI."""
 
+from __future__ import annotations
+
 import json
 import subprocess
 import sys
@@ -13,7 +15,13 @@ SKY = ROOT / "examples" / "sky.jsonl"
 
 def cli(db: Path, *args: str) -> object:
     command = [sys.executable, "-m", "cortex", "--db", str(db), *args]
-    result = subprocess.run(command, cwd=ROOT, text=True, capture_output=True, check=True)
+    result = subprocess.run(command, cwd=ROOT, text=True, capture_output=True)
+    if result.returncode:
+        # Use the CLI's concise diagnostic. Keep subprocess paths and tracebacks out of the lab report.
+        reason = result.stderr.strip()
+        if not reason.startswith("cortex:") or "\n" in reason:
+            reason = "Check your interpreter and run from the checkout root."
+        raise SystemExit(f"Lesson step {args[0]} failed. {reason}")
     return json.loads(result.stdout)
 
 
@@ -24,7 +32,30 @@ def hits_from(value: object) -> list[dict]:
     return hits
 
 
+def check_runtime() -> None:
+    """Fail before creating a database and give beginners a usable next command."""
+    setup = (
+        "From the checkout, run `uv sync --locked --all-extras --python 3.12` "
+        "then `.venv/bin/python examples/check_handoff.py`."
+    )
+    if sys.version_info < (3, 11):
+        raise SystemExit(f"Cortex needs Python 3.11 or newer. {setup}")
+    try:
+        import sqlite3
+    except ImportError:
+        raise SystemExit(f"Python has no SQLite support. {setup}") from None
+    try:
+        probe = sqlite3.connect(":memory:")
+        try:
+            probe.execute("CREATE VIRTUAL TABLE sample USING fts5(text)")
+        finally:
+            probe.close()
+    except sqlite3.Error:
+        raise SystemExit(f"SQLite FTS5 is unavailable. {setup}") from None
+
+
 def main() -> None:
+    check_runtime()
     if not __debug__:
         raise RuntimeError("Run the self-check without Python optimization")
     messages = [json.loads(line) for line in SKY.read_text().splitlines()]
