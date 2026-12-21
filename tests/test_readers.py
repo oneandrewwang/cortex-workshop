@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import io
 import json
 import os
 import select
@@ -11,7 +12,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from cortex.history import Archive
+from cortex import capture, host_hook
+from cortex.history import Archive, import_file
 from cortex.records import identify
 from cortex.store import Store
 
@@ -129,6 +131,63 @@ class ReaderToolsTests(unittest.TestCase):
         self.assertEqual(proc.wait(timeout=20), 0, proc.stderr.read())
         proc.stdout.close()
         proc.stderr.close()
+
+    def test_one_time_export_then_codex_keeps_history_opt_in(self) -> None:
+        # Both stores describe the same workbench. The reader must respect
+        # the boundary even if the source and project names are identical.
+        review = self.db.parent / "reviewed.json"
+        old = {"id": "observatory", "current_node": "answer", "mapping": {}}
+        for node, parent, role, text in [
+            ("question", None, "user", "Which prototype?"),
+            ("answer", "question", "assistant", "The brass prototype."),
+        ]:
+            old["mapping"][node] = {
+                "parent": parent,
+                "message": {
+                    "author": {"role": role},
+                    "create_time": 1735689600,
+                    "content": {"content_type": "text", "parts": [text]},
+                },
+            }
+        review.write_text(json.dumps([old]), encoding="utf-8")
+        for added in (2, 0):
+            result = import_file(
+                self.archive,
+                review,
+                project="sky",
+                source="workbench",
+                format_name="chatgpt",
+                location="chatgpt-export",
+            )
+            self.assertEqual((result["added"], result["duplicates"]), (added, 2 - added))
+
+        with Store(self.db) as store:
+            capture.enroll(store, "sky", "workbench", "codex")
+        for event in [
+            dict(hook_event_name="UserPromptSubmit", prompt="Which sensor now?"),
+            dict(hook_event_name="Stop", last_assistant_message="Use infrared."),
+        ]:
+            body = json.dumps(dict(session_id="fresh", turn_id="one", **event)).encode()
+            self.assertTrue(host_hook.run(self.db, "sky", "workbench", "codex", io.BytesIO(body)))
+
+        proc, _, call = self.start(["workbench"])
+        try:
+            self.assertFalse(call(2, "cortex_search", {"query": "brass"})["hits"])
+            for i, (word, role) in enumerate([("sensor", "user"), ("infrared", "assistant")]):
+                (hit,) = call(i + 3, "cortex_search", {"query": word})["hits"]
+                self.assertEqual(hit["role"], role)
+            history = {"include_history": True}
+            self.assertFalse(call(5, "cortex_history", dict(query="infrared", **history))["hits"])
+            (archived,) = call(6, "cortex_history", dict(query="brass", **history))["hits"]
+            self.assertEqual(archived["provenance"]["source_location"], "chatgpt-export")
+            exact = call(
+                7,
+                "cortex_history_evidence",
+                dict(event_id=archived["event_id"], revision=archived["revision"], **history),
+            )
+            self.assertEqual(exact["text"], "The brass prototype.")
+        finally:
+            self.stop(proc)
 
     def test_history_and_muse_tools_are_opt_in_and_scoped(self) -> None:
         proc, send, call = self.start(["planner", "muse"])

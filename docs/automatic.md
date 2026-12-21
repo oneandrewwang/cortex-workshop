@@ -1,5 +1,7 @@
 # Wire a second agent into the same memory
 
+For everyday use, [start with Codex](codex.md). You can bring over a reviewed history snapshot once, then use project hooks for new conversations. Add other agents as needed.
+
 When I say “automatic,” I mean that after I deliberately enroll one source, its supported events reach the database without a copy-and-paste step. The client still has to expose the events. A model with MCP read access alone cannot send a conversation to the writer.
 
 ## 1. Run the whole path with fake conversations
@@ -34,7 +36,7 @@ For ordinary chats outside T3, try [the native hook lab and live verification](n
 | Standalone Antigravity or Neon | [Native project hooks](native.md#standalone-antigravity-and-neon) | Prompt-only by default. Experimental reply capture requires an explicit workspace and private transcript root. |
 | OpenClaw direct messages | [One explicit channel, account and conversation](openclaw.md) | Successful outbound events and eligible inbound events with IDs |
 | A custom app, agent runner or bot | [Generic callback](#5-connect-a-custom-agent) | You control which visible messages are passed in |
-| A ChatGPT or Muse export, or a JSONL feed | [Watched inbox](exports.md) | An operator or supported exporter still has to supply each file |
+| A Muse export or a JSONL feed | [Watched inbox](exports.md) | An operator or supported exporter still has to supply each file |
 | Only a chat window or a read-only API | A reviewed manual export | No automatic access to that conversation |
 
 Use a short, non-identifying project name and a separate source per independent feed. Never register two paths for the same conversation unless you have reconciled their identities. Start with a **disposable test workspace**. Keep hook configuration local. Use the agent runner’s own settings when a front end delegates execution to another provider. Verify delivery in that specific surface before relying on it. If an agent runs remotely, its local disk and hooks may be different.

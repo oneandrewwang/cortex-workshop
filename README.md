@@ -2,6 +2,8 @@
 
 **Build one local memory for all your agents.** I’ll take you from eight fictional messages to automatic capture, multilingual search with Qdrant, a separate historical archive, monitoring and a web reader. Each agent can quote the exact evidence behind a decision.
 
+**[Start with Codex →](docs/codex.md)** I recommend Codex for everyday work. If you have older ChatGPT conversations, export them once and keep the ones you need in a separate, searchable archive. New Codex prompts and replies flow into Cortex through project hooks.
+
 **[Build the full system →](docs/full-stack.md)** · [Try the search UI](docs/search.md) · [Connect a new agent](docs/automatic.md)
 
 I recommend hosting locally. You can also [run it on a DigitalOcean Droplet](docs/hosting.md#optional-droplet) with SSH access.
@@ -69,12 +71,13 @@ Two fictional providers deliver prompts and replies. A private exchange stays ou
 
 | Connect | How |
 | --- | --- |
+| Codex (recommended) | [Set up automatic capture and read back earlier decisions](docs/codex.md) |
 | T3 Code, including Neon and Opus | [Capture both sides automatically](docs/t3.md) in ordinary chats with a project completion hook |
-| Codex, Claude Code, Gemini CLI, Cursor | [Capture prompts and replies in ordinary chats](docs/native.md) with the client’s own hooks |
+| Claude Code, Gemini CLI, Cursor | [Capture prompts and replies in ordinary chats](docs/native.md) with the client’s own hooks |
 | Standalone Antigravity, including Neon | [Opt in to automatic replies](docs/native.md#standalone-antigravity-and-neon) with a scoped transcript hook. Experimental, tested with synthetic files. Default collects prompts only. |
 | OpenClaw | [Allowlist one direct conversation](docs/openclaw.md) |
 | Custom agents | [Send one visible message on stdin](docs/automatic.md#5-connect-a-custom-agent) |
-| ChatGPT, Muse, JSONL | [Watch a private inbox](docs/exports.md) for supplied exports |
+| Muse, JSONL | [Watch a private inbox](docs/exports.md) for supplied exports |
 
 **[Start the automatic capture guide →](docs/automatic.md)** Each source is opt-in. A hook needs a host that emits events. A watched directory needs an exporter. Nothing scans your home directory or installs itself.
 

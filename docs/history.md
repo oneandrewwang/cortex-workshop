@@ -19,8 +19,7 @@ python -m cortex.history --archive "$ARCHIVE" import examples/history.jsonl \
   --format records --project sky --source planner --location prototype-notes
 ```
 
-For a sanitized ChatGPT export, use `--format chatgpt`. Muse uses `--format
-muse`, and generic visible-turn JSONL uses `--format jsonl`.
+For a one-time ChatGPT import, follow [the Codex setup](codex.md#optional-one-time-import). Muse uses `--format muse`, and generic visible-turn JSONL uses `--format jsonl`.
 
 The archive stores a SHA-256 of the complete input, an operator-selected
 provenance slug, the format, and the ordinal of each visible record. It never

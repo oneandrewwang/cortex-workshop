@@ -125,7 +125,7 @@ Stay in the synthetic lab for these steps. First run `"$PY" -m examples.automati
 
 **Expected result for this fixture.** `maintain` reports zero errors, the snapshot passes its integrity check and the monitor returns exit code **1** with `import_only` on both sources. Those messages were imported without hooks. Check for other issues before proceeding. Use the [monitor guide](monitoring.md) to interpret warnings. A script using `set -e` should capture the monitor status explicitly.
 
-Now open a separate shell for [automatic capture](automatic.md). The enrollment lesson changes `DB`. Keep real data in a separate project and file. For each enrolled source, verify a harmless new message through search and exact evidence.
+For everyday work, open a separate shell for [the Codex setup](codex.md) or [another agent](automatic.md). The enrollment lesson changes `DB`. Keep real data in a separate project and file. For each enrolled source, verify a harmless new message through search and exact evidence.
 
 For ongoing use run `maintain` without `--once` under a supervisor. Run the monitor separately with `--watch --change-only`. See [monitoring](monitoring.md) for exit codes, canaries and Prometheus. After a reviewed archive import, run its own projection again. The worker never enrolls a new source or opens the archive on its own.
 

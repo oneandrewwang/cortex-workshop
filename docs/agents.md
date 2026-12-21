@@ -2,6 +2,8 @@
 
 I use a **writer** that accepts reviewed messages and a **reader** that can only look them up. Any number of trusted clients can point at the same local SQLite file. Every reader starts with an explicit project and list of sources.
 
+If you’re setting up your first client, [use Codex for daily work](codex.md). That guide pairs the writer with a reader and optional historical lookup. The examples here use fictional data.
+
 For automatic writes, [enroll a hook or an export inbox](automatic.md). MCP alone provides read access.
 
 ## Prove the connection first

@@ -1,5 +1,7 @@
 # Capture both sides outside T3 Code
 
+For a first installation, I recommend [the Codex walkthrough](codex.md). It includes an optional one-time import of earlier conversations.
+
 You can keep opening your agent the usual way. Install its two project hooks once. The client starts a short local command when the prompt arrives and another when the answer finishes. Each writes to the same private SQLite database. You can close the setup terminal. There is no separate chat program, file watcher or listening server for these hooks.
 
 Use [T3 completion hooks](t3.md) for chats inside T3. Keep the two routes in separate workspaces so each conversation has just one writer. I prefer [local hosting](hosting.md). With a [Droplet](hosting.md#optional-droplet), the hooks still run beside the agent. Forwarding the local queue is a separate opt-in step.
@@ -24,7 +26,7 @@ Start with a trusted, disposable project outside this checkout and a private dat
 umask 077
 mkdir -m 700 "$HOME/cortex-native-lab"
 DB="$HOME/cortex-native-lab/brain.db"
-ADAPTER=claude
+ADAPTER=codex
 SOURCE=teacher
 "$PY" -m cortex --db "$DB" enroll --project sky --source "$SOURCE" --adapter "$ADAPTER"
 "$PY" -m cortex --db "$DB" recipe --project sky --source "$SOURCE" --adapter "$ADAPTER" | "$PY" -m json.tool
@@ -34,8 +36,8 @@ Use a new directory on the first run. For the next client keep `DB`, set another
 
 | Adapter | Merge into this local project file | What to enable |
 | --- | --- | --- |
-| [claude](https://code.claude.com/docs/en/hooks) | `.claude/settings.local.json` | `UserPromptSubmit` and `Stop`. Named top-level sessions work. Child events stay excluded. |
 | [codex](https://developers.openai.com/codex/hooks) | `.codex/hooks.json` | `UserPromptSubmit` and `Stop`. Review and trust the exact commands in `/hooks` for a trusted project. |
+| [claude](https://code.claude.com/docs/en/hooks) | `.claude/settings.local.json` | `UserPromptSubmit` and `Stop`. Named top-level sessions work. Child events stay excluded. |
 | [gemini](https://geminicli.com/docs/hooks/reference/) | `.gemini/settings.json` | `BeforeAgent` and `AfterAgent` |
 | [cursor](https://cursor.com/docs/agent/hooks) | `.cursor/hooks.json` | `beforeSubmitPrompt` and `afterAgentResponse` |
 | [antigravity](https://antigravity.google/docs/hooks/) | `.agents/hooks.json` | Use the [extra scope options](#standalone-antigravity-and-neon) below for replies. |

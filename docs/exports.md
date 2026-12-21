@@ -1,8 +1,8 @@
 # Import reviewed exports
 
-I treat an export as an input packet, not as a live connector. I download it,
-keep the original private, review the visible text, and then give the parser a
-copy. The parser returns visible user and assistant turns. It never logs raw
+Moving to Codex? [Export once, import the history you need and enable Codex hooks](codex.md). No ongoing ChatGPT connection is needed.
+
+Keep the original private. Review the visible text and give the parser a copy. The parser returns visible user and assistant turns. It never logs raw
 payloads, extracts files, writes an archive, or calls a model.
 
 ## Supported formats
@@ -51,12 +51,13 @@ computer.
 python -m unittest tests.test_exports -v
 ```
 
-The parent watcher can poll a dedicated owner-only inbox. A first run can be
-one-shot and explicit.
+## Optional inbox for recurring JSONL or Muse exports
+
+Use this only for a feed that will keep producing reviewed files. A single historical snapshot belongs in [the archive](history.md). For a recurring feed, test one poll in a dedicated owner-only inbox.
 
 ```sh
 python -m cortex --db PATH watch DIRECTORY \
-  --project sky --source planner --format chatgpt \
+  --project sky --source planner --format jsonl \
   --since 2025-01-01T00:00:00Z --once
 ```
 
@@ -80,7 +81,7 @@ do not print message text or identifiers.
 
 ChatGPT exports can include account data and other files. The official guide
 warns that downloaded exports may contain sensitive information and recommends
-keeping the files secure. Review the export before placing a copy in the inbox.
+keeping the files secure. Review the conversations before importing a copy into the archive.
 An export is a snapshot, so this parser does not prove that it contains every
 conversation or that a message is current outside that snapshot.
 
